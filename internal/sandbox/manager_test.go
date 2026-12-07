@@ -3,6 +3,8 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/fencesandbox/fence/internal/config"
@@ -203,5 +205,39 @@ func TestManagerSetLinuxHelperPathRejectsInvalidPaths(t *testing.T) {
 	}
 	if err := m.SetLinuxHelperPath(nonExecutable); err == nil {
 		t.Fatal("SetLinuxHelperPath(nonExecutable) succeeded, want error")
+	}
+}
+
+// The profile file of a wrapped command must outlive WrapCommand (the caller
+// runs the command later) and is removed by Cleanup.
+func TestManagerCleanupRemovesMacOSProfileFiles(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Seatbelt profile files are macOS only")
+	}
+	stubDarwinUserTempDir(t, t.TempDir())
+
+	manager := NewManager(&config.Config{}, false, false)
+	defer manager.Cleanup()
+	for range 2 {
+		if _, err := manager.WrapCommand("true"); err != nil {
+			t.Fatalf("WrapCommand: %v", err)
+		}
+	}
+
+	files := slices.Clone(manager.profileFiles)
+	if len(files) != 2 || files[0] == files[1] {
+		t.Fatalf("expected one profile file per wrapped command, got %v", files)
+	}
+	for _, file := range files {
+		if _, err := os.Stat(file); err != nil {
+			t.Errorf("profile file should exist until Cleanup: %v", err)
+		}
+	}
+
+	manager.Cleanup()
+	for _, file := range files {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Errorf("Cleanup should remove %s (stat err: %v)", file, err)
+		}
 	}
 }

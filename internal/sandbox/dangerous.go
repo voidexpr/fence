@@ -30,6 +30,10 @@ var DangerousDirectories = []string{
 }
 
 // GetDefaultWritePaths returns system paths that should be writable for commands to work.
+//
+// On macOS they include the per-user folder /var/folders/XX/YYY, which holds
+// the per-user temporary (T) and cache (C) folders, in its /var and
+// /private/var spellings (see getMacOSUserFolders).
 func GetDefaultWritePaths() []string {
 	home, _ := os.UserHomeDir()
 
@@ -52,7 +56,7 @@ func GetDefaultWritePaths() []string {
 		)
 	}
 
-	return paths
+	return append(paths, getMacOSUserFolders()...)
 }
 
 func getDefaultUserToolingPaths(home string) []string {
@@ -103,6 +107,9 @@ func getDefaultUserToolingPaths(home string) []string {
 // modules from these paths. For example, Node.js needs to read ~/.nvm/versions/.../lib/ to load
 // globally installed packages. This is a trade-off between functionality and strict isolation.
 // Users who need tighter control can use denyRead to block specific subpaths within these directories.
+//
+// On macOS they include the per-user folder /var/folders/XX/YYY (see
+// GetDefaultWritePaths): Xcode's tools read back what they write there.
 func GetDefaultReadablePaths() []string {
 	home, _ := os.UserHomeDir()
 
@@ -154,7 +161,7 @@ func GetDefaultReadablePaths() []string {
 	// Runtimes load libraries, modules, and configs from within these directories.
 	paths = append(paths, getDefaultUserToolingPaths(home)...)
 
-	return paths
+	return append(paths, getMacOSUserFolders()...)
 }
 
 // DefaultMaxDangerousFileDepth is the default depth limit for FindDangerousFiles.

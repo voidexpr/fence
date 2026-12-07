@@ -270,7 +270,7 @@ Fence uses Apple's `sandbox-exec` with dynamically generated Seatbelt profiles.
 flowchart LR
     subgraph macOS Sandbox
         CMD["User Command"]
-        SE["sandbox-exec -p profile"]
+        SE["sandbox-exec -f profile-file"]
         ENV["HTTP_PROXY / HTTPS_PROXY / ALL_PROXY"]
     end
 
@@ -296,6 +296,21 @@ Seatbelt profiles are generated per command and encode:
   `allowWrite`, `denyRead`, `denyWrite`, and mandatory dangerous-path protection
 - `process-fork`, `process-exec`, runtime executable deny rules, and optional
   PTY access
+
+The profile is passed to `sandbox-exec` as a file (`-f`), not as an argument: an
+argument counts against the system's limit on arguments plus environment
+(`kern.argmax`), which a profile with a few hundred path rules exceeds. The
+files are in `fence-profiles` under the per-user temporary folder
+(`getconf DARWIN_USER_TEMP_DIR`, whatever `TMPDIR` says), with mode 0600 in a
+0700 folder. Every profile denies writing to that folder, so a sandboxed command
+cannot change the profile of a later launch. `Manager.Cleanup` removes the files
+of the commands the manager wrapped.
+
+The per-user folder `/var/folders/XX/YYY` (the parent of the per-user temporary
+and cache folders, which Xcode's tools use whatever `TMPDIR` says) is a default
+writable path and a default readable path, in its `/var` and `/private/var`
+spellings. `denyRead` and `denyWrite` entries inside it still win, and
+`strictDenyRead` drops it from the readable paths with the other defaults.
 
 ### Linux Implementation (`linux.go`)
 

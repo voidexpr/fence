@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/fencesandbox/fence/internal/config"
 	"github.com/fencesandbox/fence/internal/fencelog"
@@ -121,6 +122,12 @@ type Manager struct {
 	debug               bool
 	monitor             bool
 	initialized         bool
+
+	// profileFiles are the Seatbelt profile files of the commands wrapped on
+	// macOS. A wrapped command reads its file when it starts, so they are kept
+	// until Cleanup.
+	profileFilesMu sync.Mutex
+	profileFiles   []string
 }
 
 // exposedHostPath records a host path that should be visible inside the
@@ -277,7 +284,14 @@ func (m *Manager) WrapCommandInDir(command string, workingDir string) (string, e
 	workingDir = ResolveSandboxWorkingDir(workingDir)
 	switch plat {
 	case platform.MacOS:
-		return WrapCommandMacOS(m.config, command, workingDir, m.httpPort, m.socksPort, m.service.resolvedPorts(), m.exposedHostPaths, m.debug, m.shellMode, m.shellLogin)
+		wrapped, profileFile, err := WrapCommandMacOS(m.config, command, workingDir, m.httpPort, m.socksPort, m.service.resolvedPorts(), m.exposedHostPaths, m.debug, m.shellMode, m.shellLogin)
+		if err != nil {
+			return "", err
+		}
+		m.profileFilesMu.Lock()
+		m.profileFiles = append(m.profileFiles, profileFile)
+		m.profileFilesMu.Unlock()
+		return wrapped, nil
 	case platform.Linux:
 		return WrapCommandLinuxWithOptions(m.config, command, m.linuxBridge, m.reverseBridge, LinuxSandboxOptions{
 			UseLandlock:         true,
@@ -314,6 +328,12 @@ func (m *Manager) Cleanup() {
 	if m.socksProxy != nil {
 		_ = m.socksProxy.Stop()
 	}
+	m.profileFilesMu.Lock()
+	for _, profileFile := range m.profileFiles {
+		_ = os.Remove(profileFile)
+	}
+	m.profileFiles = nil
+	m.profileFilesMu.Unlock()
 	m.logDebug("Sandbox manager cleaned up")
 }
 

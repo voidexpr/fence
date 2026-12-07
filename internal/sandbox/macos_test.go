@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,6 +89,33 @@ func TestMacOS_WildcardAllowedDomainsRelaxesNetwork(t *testing.T) {
 			}
 		})
 	}
+}
+
+// wrapCommandMacOSForTest wraps a command with WrapCommandMacOS and returns the
+// text of the profile file the wrapped command names. The file is removed with
+// the test.
+func wrapCommandMacOSForTest(t *testing.T, cfg *config.Config, command, workingDir string, httpPort, socksPort int, exposedPorts []int, exposedHostPaths []exposedHostPath) string {
+	t.Helper()
+	_, profileFile, err := WrapCommandMacOS(cfg, command, workingDir, httpPort, socksPort, exposedPorts, exposedHostPaths, false, ShellModeDefault, false)
+	if err != nil {
+		t.Fatalf("WrapCommandMacOS: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(profileFile) })
+	data, err := os.ReadFile(profileFile) //nolint:gosec // path returned by WrapCommandMacOS
+	if err != nil {
+		t.Fatalf("read profile file: %v", err)
+	}
+	return string(data)
+}
+
+// stubDarwinUserTempDir makes dir the per-user temporary folder Fence finds,
+// and clears TMPDIR as a second source of it.
+func stubDarwinUserTempDir(t *testing.T, dir string) {
+	t.Helper()
+	original := darwinUserTempDir
+	darwinUserTempDir = func() string { return dir }
+	t.Cleanup(func() { darwinUserTempDir = original })
+	t.Setenv("TMPDIR", "")
 }
 
 // buildMacOSParamsForTest is a helper to build MacOSSandboxParams from config,
@@ -663,10 +691,7 @@ func TestMacOS_TMPCanonicalizationInPathRules(t *testing.T) {
 // the TMPDIR fence redirects processes into.
 func TestWrapCommandMacOS_AllowsUnixSocketsUnderOwnTMPDIR(t *testing.T) {
 	cfg := &config.Config{}
-	cmd, err := WrapCommandMacOS(cfg, "true", "", 0, 0, nil, nil, false, ShellModeDefault, false)
-	if err != nil {
-		t.Fatalf("WrapCommandMacOS: %v", err)
-	}
+	cmd := wrapCommandMacOSForTest(t, cfg, "true", "", 0, 0, nil, nil)
 
 	for _, rule := range []string{
 		`(allow network* (subpath "/tmp/fence"))`,
@@ -684,10 +709,7 @@ func TestWrapCommandMacOS_AllowsUnixSocketsUnderOwnTMPDIR(t *testing.T) {
 func TestWrapCommandMacOS_AllowAllUnixSocketsSkipsTMPDIRRules(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Network.AllowAllUnixSockets = true
-	cmd, err := WrapCommandMacOS(cfg, "true", "", 0, 0, nil, nil, false, ShellModeDefault, false)
-	if err != nil {
-		t.Fatalf("WrapCommandMacOS: %v", err)
-	}
+	cmd := wrapCommandMacOSForTest(t, cfg, "true", "", 0, 0, nil, nil)
 
 	for _, rule := range []string{
 		`(allow network* (subpath "/tmp/fence"))`,
@@ -1080,13 +1102,10 @@ func TestWrapCommandMacOS_ExposedHostPathsGrantReadAndWrite(t *testing.T) {
 		t.Fatalf("mkdir rw: %v", err)
 	}
 
-	cmd, err := WrapCommandMacOS(cfg, "true", "", 8080, 1080, nil, []exposedHostPath{
+	cmd := wrapCommandMacOSForTest(t, cfg, "true", "", 8080, 1080, nil, []exposedHostPath{
 		{path: roPath, writable: false},
 		{path: rwPath, writable: true},
-	}, false, ShellModeDefault, false)
-	if err != nil {
-		t.Fatalf("WrapCommandMacOS: %v", err)
-	}
+	})
 
 	// The rule generator passes paths through NormalizePath, which resolves
 	// symlinks (/var → /private/var on macOS). Match the resolved form.
@@ -1199,13 +1218,10 @@ func TestWrapCommandMacOS_ExposedHostPathsSkipsMissing(t *testing.T) {
 	}
 	missing := filepath.Join(tmpDir, "does-not-exist.yml")
 
-	cmd, err := WrapCommandMacOS(cfg, "true", "", 8080, 1080, nil, []exposedHostPath{
+	cmd := wrapCommandMacOSForTest(t, cfg, "true", "", 8080, 1080, nil, []exposedHostPath{
 		{path: good, writable: false},
 		{path: missing, writable: false},
-	}, false, ShellModeDefault, false)
-	if err != nil {
-		t.Fatalf("WrapCommandMacOS: %v", err)
-	}
+	})
 
 	// Rule generator resolves symlinks (/var → /private/var on macOS).
 	goodResolved := NormalizePath(good)
@@ -1362,10 +1378,7 @@ func TestWrapCommandMacOS_ExposedHostPathIsACarveOut(t *testing.T) {
 	exposed := filepath.Join(root, "d", "f")
 	cfg := &config.Config{Filesystem: config.FilesystemConfig{DenyRead: []string{filepath.Join(root, "d")}}}
 
-	cmd, err := WrapCommandMacOS(cfg, "true", "", 8080, 1080, nil, []exposedHostPath{{path: exposed}}, false, ShellModeDefault, false)
-	if err != nil {
-		t.Fatalf("WrapCommandMacOS: %v", err)
-	}
+	cmd := wrapCommandMacOSForTest(t, cfg, "true", "", 8080, 1080, nil, []exposedHostPath{{path: exposed}})
 	if !strings.Contains(cmd, fmt.Sprintf("(allow file-read*\n  (subpath %s))", escapePath(exposed))) {
 		t.Errorf("expected exposed path to be reopened inside the denied folder, got:\n%s", cmd)
 	}
@@ -1474,5 +1487,181 @@ func TestMacOS_LocalOutboundRuleFiltersOnRemoteAddress(t *testing.T) {
 	}
 	if strings.Contains(profile, "(allow network-outbound (local ip") {
 		t.Errorf("outbound rule must not filter on the local address, got:\n%s", profile)
+	}
+}
+
+func TestGetMacOSUserFolders(t *testing.T) {
+	tests := []struct {
+		name    string
+		confstr string
+		tmpdir  string
+		want    []string
+	}{
+		{"confstr only, TMPDIR elsewhere", "/var/folders/ab/xyz123/T/", "/tmp/fence", []string{"/var/folders/ab/xyz123", "/private/var/folders/ab/xyz123"}},
+		{"TMPDIR only", "", "/private/var/folders/ab/xyz123/T", []string{"/private/var/folders/ab/xyz123", "/var/folders/ab/xyz123"}},
+		{"both agree", "/var/folders/ab/xyz123/T/", "/var/folders/ab/xyz123/T/", []string{"/var/folders/ab/xyz123", "/private/var/folders/ab/xyz123"}},
+		{"cache folder", "/var/folders/ab/xyz123/C/", "", []string{"/var/folders/ab/xyz123", "/private/var/folders/ab/xyz123"}},
+		{"neither matches", "/tmp", "/tmp/fence", nil},
+		{"deeper folder is not the per-user one", "/var/folders/ab/xyz123/T/sub", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stubDarwinUserTempDir(t, tt.confstr)
+			t.Setenv("TMPDIR", tt.tmpdir)
+			if got := getMacOSUserFolders(); !slices.Equal(got, tt.want) {
+				t.Errorf("getMacOSUserFolders() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// The per-user folder is writable and readable in every profile, in both
+// spellings, wherever TMPDIR points; under strictDenyRead it is writable only,
+// like the other default paths.
+func TestMacOS_UserFolderReadableAndWritable(t *testing.T) {
+	stubDarwinUserTempDir(t, "/var/folders/ab/xyz123/T/")
+	t.Setenv("TMPDIR", "/tmp/fence")
+	spellings := []string{"/var/folders/ab/xyz123", "/private/var/folders/ab/xyz123"}
+
+	for _, spelling := range spellings {
+		if !slices.Contains(GetDefaultWritePaths(), spelling) {
+			t.Errorf("GetDefaultWritePaths() should contain %q", spelling)
+		}
+		if !slices.Contains(GetDefaultReadablePaths(), spelling) {
+			t.Errorf("GetDefaultReadablePaths() should contain %q", spelling)
+		}
+	}
+
+	tests := []struct {
+		name            string
+		defaultDenyRead bool
+		strictDenyRead  bool
+		wantReadRule    bool
+	}{
+		{"reads allowed by default", false, false, false},
+		{"defaultDenyRead", true, false, true},
+		{"strictDenyRead", true, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{Filesystem: config.FilesystemConfig{DefaultDenyRead: tt.defaultDenyRead, StrictDenyRead: tt.strictDenyRead}}
+			profile := GenerateSandboxProfile(buildMacOSParamsForTest(cfg))
+			for _, spelling := range spellings {
+				if write := "(allow file-write*\n  (subpath " + escapePath(spelling) + ")"; !strings.Contains(profile, write) {
+					t.Errorf("profile should let %s be written:\n%s", spelling, profile)
+				}
+				read := "(allow file-read-data\n  (subpath " + escapePath(spelling) + "))"
+				if got := strings.Contains(profile, read); got != tt.wantReadRule {
+					t.Errorf("file-read-data rule for %s: got %v, want %v:\n%s", spelling, got, tt.wantReadRule, profile)
+				}
+			}
+			if !tt.defaultDenyRead && !strings.Contains(profile, "(allow file-read*)") {
+				t.Errorf("without defaultDenyRead every path is readable:\n%s", profile)
+			}
+		})
+	}
+}
+
+// A user's denyRead or denyWrite inside the per-user folder wins over the
+// default that opens it.
+func TestMacOS_UserFolderDenyWins(t *testing.T) {
+	stubDarwinUserTempDir(t, "/var/folders/ab/xyz123/T/")
+	closed := "/var/folders/ab/xyz123/C/closed"
+	for _, spelling := range []string{closed, "/private" + closed} {
+		readRules := generateReadRules(true, false, nil, []string{closed}, "tag")
+		if seatbeltReadVerdict(t, readRules, "file-read-data", spelling+"/x") {
+			t.Errorf("denyRead should close %s:\n%s", spelling, strings.Join(readRules, "\n"))
+		}
+		if !seatbeltReadVerdict(t, readRules, "file-read-data", "/var/folders/ab/xyz123/T/x") {
+			t.Errorf("the rest of the per-user folder should stay readable:\n%s", strings.Join(readRules, "\n"))
+		}
+
+		writeRules := generateWriteRules(expandMacOSPathAliases(GetDefaultWritePaths()), nil, []string{closed}, false, "/workspace", "tag")
+		if seatbeltVerdict(t, writeRules, "file-write-data", "file-write*", spelling+"/x") {
+			t.Errorf("denyWrite should close %s:\n%s", spelling, strings.Join(writeRules, "\n"))
+		}
+		if !seatbeltVerdict(t, writeRules, "file-write-data", "file-write*", "/private/var/folders/ab/xyz123/T/x") {
+			t.Errorf("the rest of the per-user folder should stay writable:\n%s", strings.Join(writeRules, "\n"))
+		}
+	}
+}
+
+// The profile is passed to sandbox-exec as a file: as an argument it counts
+// against kern.argmax.
+func TestWrapCommandMacOS_PassesProfileAsFile(t *testing.T) {
+	base := t.TempDir()
+	stubDarwinUserTempDir(t, base)
+	profileDir := filepath.Join(base, macOSProfileDirName)
+
+	cfg := &config.Config{}
+	for i := range 2000 {
+		cfg.Filesystem.AllowWrite = append(cfg.Filesystem.AllowWrite, fmt.Sprintf("/opt/many/path-%04d", i))
+	}
+	wrapped, profileFile, err := WrapCommandMacOS(cfg, "echo hello", "", 8080, 1080, nil, nil, false, ShellModeDefault, false)
+	if err != nil {
+		t.Fatalf("WrapCommandMacOS: %v", err)
+	}
+
+	if filepath.Dir(profileFile) != profileDir {
+		t.Errorf("profile file %s should be in %s", profileFile, profileDir)
+	}
+	if !strings.Contains(wrapped, " sandbox-exec -f "+profileFile+" ") {
+		t.Errorf("wrapped command should name the profile file with -f:\n%s", wrapped)
+	}
+	if strings.Contains(wrapped, " -p ") || strings.Contains(wrapped, "(version 1)") || strings.Contains(wrapped, "/opt/many/path-0000") {
+		t.Errorf("wrapped command should not carry the profile:\n%s", wrapped)
+	}
+	if len(wrapped) > 4096 {
+		t.Errorf("wrapped command is %d bytes: it should not grow with the profile", len(wrapped))
+	}
+
+	data, err := os.ReadFile(profileFile) //nolint:gosec // path returned by WrapCommandMacOS
+	if err != nil {
+		t.Fatalf("read profile file: %v", err)
+	}
+	profile := string(data)
+	if !strings.HasPrefix(profile, "(version 1)") || !strings.Contains(profile, `(subpath "/opt/many/path-1999")`) {
+		t.Errorf("profile file should hold the whole profile, got %d bytes", len(profile))
+	}
+	for _, spelling := range expandMacOSPathAliases([]string{NormalizePath(profileDir)}) {
+		if deny := "(deny file-write*\n  (subpath " + escapePath(spelling) + ")"; !strings.Contains(profile, deny) {
+			t.Errorf("profile should deny writing to the profile folder %s", spelling)
+		}
+	}
+
+	if info, err := os.Stat(profileFile); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("profile file should have mode 0600, got %v (err %v)", info.Mode(), err)
+	}
+	if info, err := os.Stat(profileDir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("profile folder should have mode 0700, got %v (err %v)", info.Mode(), err)
+	}
+
+	_, second, err := WrapCommandMacOS(cfg, "echo hello", "", 8080, 1080, nil, nil, false, ShellModeDefault, false)
+	if err != nil {
+		t.Fatalf("WrapCommandMacOS: %v", err)
+	}
+	if second == profileFile {
+		t.Errorf("each wrapped command should get its own profile file, got %s twice", second)
+	}
+}
+
+func TestWriteMacOSProfile_RefusesAFolderOpenToOthers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), macOSProfileDirName)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // the unsafe mode under test
+		t.Fatal(err)
+	}
+	if _, err := writeMacOSProfile(dir, "(version 1)"); err == nil {
+		t.Error("expected a folder writable by others to be refused")
+	}
+
+	link := filepath.Join(t.TempDir(), macOSProfileDirName)
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeMacOSProfile(link, "(version 1)"); err == nil {
+		t.Error("expected a symlink to be refused")
 	}
 }

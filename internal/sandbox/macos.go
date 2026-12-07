@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/fencesandbox/fence/internal/config"
 	"github.com/fencesandbox/fence/internal/fencelog"
@@ -177,30 +180,92 @@ func (b *seatbeltRuleBuilder) addRule(ruleLines ...string) {
 	b.rules = append(b.rules, ruleLines...)
 }
 
-// getTmpdirParent gets the TMPDIR parent if it matches macOS pattern.
-func getTmpdirParent() []string {
-	tmpdir := os.Getenv("TMPDIR")
-	if tmpdir == "" {
-		return nil
+// darwinUserFolderPattern matches the per-user temporary (T) and cache (C)
+// folders of macOS, /var/folders/XX/YYY/{T,C}.
+var darwinUserFolderPattern = regexp.MustCompile(`^/(private/)?var/folders/[^/]{2}/[^/]+/[TC]/?$`)
+
+// darwinUserTempDir returns the per-user temporary folder macOS reports
+// through confstr (getconf DARWIN_USER_TEMP_DIR), or "" when it is unknown.
+// Unlike TMPDIR it does not depend on the environment, and it is the folder
+// Xcode's tools (xcrun, clang, dsymutil) use whatever TMPDIR says.
+// A variable so tests can replace it.
+var darwinUserTempDir = sync.OnceValue(func() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+})
+
+// getMacOSUserFolders returns the per-user folder of macOS,
+// /var/folders/XX/YYY (the parent of the T and C folders), in its /var and
+// /private/var spellings. It is found from darwinUserTempDir and from TMPDIR;
+// nil when neither names such a folder.
+func getMacOSUserFolders() []string {
+	var folders []string
+	for _, dir := range []string{darwinUserTempDir(), os.Getenv("TMPDIR")} {
+		if !darwinUserFolderPattern.MatchString(dir) {
+			continue
+		}
+		parent := filepath.Dir(filepath.Clean(dir))
+		for _, spelling := range expandMacOSPathAliases([]string{parent}) {
+			if !slices.Contains(folders, spelling) {
+				folders = append(folders, spelling)
+			}
+		}
+	}
+	return folders
+}
+
+// macOSProfileDirName is the folder of the Seatbelt profile files, under the
+// per-user temporary folder.
+const macOSProfileDirName = "fence-profiles"
+
+// macOSProfileDir returns the folder the Seatbelt profile files are written
+// to: under the per-user temporary folder of macOS, which only the user can
+// enter and which does not depend on TMPDIR, so every Fence run of a user
+// agrees on it and denies writing to it.
+func macOSProfileDir() string {
+	base := darwinUserTempDir()
+	if !filepath.IsAbs(base) {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, macOSProfileDirName)
+}
+
+// writeMacOSProfile writes a Seatbelt profile to a new file of dir, readable
+// and writable by the user only, and returns its path. sandbox-exec reads it
+// once, when it starts.
+func writeMacOSProfile(dir, profile string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("failed to create sandbox profile directory: %w", err)
+	}
+	// A folder someone else prepared (a link, or open to other users) could
+	// swap the profile before sandbox-exec reads it.
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", fmt.Errorf("failed to check sandbox profile directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("sandbox profile directory %s must be a directory only its owner can access (mode %s)", dir, info.Mode())
 	}
 
-	// Match /var/folders/XX/YYY/T/
-	pattern := regexp.MustCompile(`^/(private/)?var/folders/[^/]{2}/[^/]+/T/?$`)
-	if !pattern.MatchString(tmpdir) {
-		return nil
+	file, err := os.CreateTemp(dir, "profile-*.sb")
+	if err != nil {
+		return "", fmt.Errorf("failed to create sandbox profile file: %w", err)
 	}
-
-	parent := strings.TrimSuffix(tmpdir, "/")
-	parent = strings.TrimSuffix(parent, "/T")
-
-	// Return both /var/ and /private/var/ versions
-	if strings.HasPrefix(parent, "/private/var/") {
-		return []string{parent, strings.Replace(parent, "/private", "", 1)}
-	} else if strings.HasPrefix(parent, "/var/") {
-		return []string{parent, "/private" + parent}
+	_, err = file.WriteString(profile)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
 	}
-
-	return []string{parent}
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return "", fmt.Errorf("failed to write sandbox profile file: %w", err)
+	}
+	return file.Name(), nil
 }
 
 func buildMachPermissionRule(operation, pattern string) string {
@@ -437,16 +502,6 @@ func generateReadCarveOutRules(policy *pathPolicy, ops []string, logTag string) 
 // user's allowWrite, without Fence's default write paths.
 func generateWriteRules(allowPaths, carveOutPaths, denyPaths []string, allowGitConfig bool, workingDir, logTag string) []string {
 	builder := newSeatbeltRuleBuilder()
-
-	// Allow TMPDIR parent on macOS
-	for _, tmpdirParent := range getTmpdirParent() {
-		normalized := NormalizePath(tmpdirParent)
-		builder.addRule(
-			"(allow file-write*",
-			fmt.Sprintf("  (subpath %s)", escapePath(normalized)),
-			fmt.Sprintf("  (with message %q))", logTag),
-		)
-	}
 
 	// Generate allow rules
 	for _, pathPattern := range allowPaths {
@@ -869,7 +924,13 @@ func GenerateSandboxProfile(params MacOSSandboxParams) string {
 }
 
 // WrapCommandMacOS wraps a command with macOS sandbox restrictions.
-func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, httpPort, socksPort int, exposedPorts []int, exposedHostPaths []exposedHostPath, debug bool, shellMode string, shellLogin bool) (string, error) {
+//
+// The Seatbelt profile is written to a file (sandbox-exec -f): as an argument
+// it counts against the system's limit on arguments plus environment
+// (kern.argmax), which a profile with a few hundred path rules exceeds. The
+// file's path is returned with the command; the caller removes it once the
+// command has run.
+func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, httpPort, socksPort int, exposedPorts []int, exposedHostPaths []exposedHostPath, debug bool, shellMode string, shellLogin bool) (wrapped string, profileFile string, err error) {
 	// In wildcard mode ("*"), still run the proxy for apps that respect
 	// HTTP_PROXY, but allow direct connections for apps that don't.
 	hasWildcardAllow := hasWildcardAllowedDomain(cfg)
@@ -932,7 +993,7 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 
 	shellPath, shellFlag, err := ResolveExecutionShell(shellMode, shellLogin)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	deniedExecPaths, runtimeExecDenyDiagnostics := GetRuntimeDeniedExecutablePathsWithDiagnostics(cfg, debug)
@@ -948,6 +1009,10 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 			return p == shellPath
 		})
 	}
+
+	// The sandboxed command must not write where the profiles are kept: it
+	// could change the profile of a launch that has not started yet.
+	profileDir := macOSProfileDir()
 
 	params := MacOSSandboxParams{
 		Command:                 command,
@@ -968,7 +1033,7 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 		ReadDenyPaths:           cfg.Filesystem.DenyRead,
 		WriteAllowPaths:         allowPaths,
 		WriteCarveOutPaths:      writeCarveOuts,
-		WriteDenyPaths:          cfg.Filesystem.DenyWrite,
+		WriteDenyPaths:          append(slices.Clone(cfg.Filesystem.DenyWrite), profileDir),
 		DeniedExecPaths:         deniedExecPaths,
 		AllowPty:                cfg.AllowPty,
 		AllowGitConfig:          cfg.Filesystem.AllowGitConfig,
@@ -988,14 +1053,19 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 
 	profile := GenerateSandboxProfile(params)
 
+	profileFile, err = writeMacOSProfile(profileDir, profile)
+	if err != nil {
+		return "", "", err
+	}
+
 	proxyEnvs := GenerateProxyEnvVars(httpPort, socksPort)
 
 	// Build the command
-	// env VAR1=val1 VAR2=val2 sandbox-exec -p 'profile' shell -c 'command'
+	// env VAR1=val1 VAR2=val2 sandbox-exec -f profileFile shell -c 'command'
 	var parts []string
 	parts = append(parts, "env")
 	parts = append(parts, proxyEnvs...)
-	parts = append(parts, "sandbox-exec", "-p", profile, shellPath, shellFlag, command)
+	parts = append(parts, "sandbox-exec", "-f", profileFile, shellPath, shellFlag, command)
 
-	return ShellQuote(parts), nil
+	return ShellQuote(parts), profileFile, nil
 }
