@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -925,5 +926,59 @@ func TestHTTPProxy_PlainHTTP_UpstreamDecisionWithNilURL(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusOK {
 		t.Errorf("expected non-200 status when upstreamURL is nil, got 200")
+	}
+}
+
+// An upstream proxy whose URL names a user gets its credentials with the
+// CONNECT fence writes, as Go's transport sends them for plain requests.
+func TestHTTPProxy_ConnectUpstream_SendsCredentials(t *testing.T) {
+	skipIfCannotBind(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	got := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		req, err := http.ReadRequest(bufio.NewReader(c))
+		if err != nil {
+			got <- "unreadable: " + err.Error()
+			return
+		}
+		got <- req.Header.Get("Proxy-Authorization")
+		_, _ = c.Write([]byte("HTTP/1.1 403 Forbidden\r\n\r\n"))
+	}()
+
+	upstreamURL, _ := url.Parse("http://ateam:s3cret@" + ln.Addr().String())
+	proxy := NewHTTPProxy(func(string, int) RouteDecision { return RouteDecisionUpstream }, upstreamURL, false, false)
+	port, err := proxy.Start()
+	if err != nil {
+		t.Fatalf("proxy start: %v", err)
+	}
+	defer proxy.Stop() //nolint:errcheck
+
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = fmt.Fprintf(conn, "CONNECT target.example.com:443 HTTP/1.1\r\nHost: target.example.com:443\r\n\r\n")
+	if _, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("ateam:s3cret"))
+	if auth := <-got; auth != want {
+		t.Errorf("Proxy-Authorization = %q, want %q", auth, want)
+	}
+	if upstreamAuthHeader(nil) != "" {
+		t.Error("an upstream with no URL got credentials")
+	}
+	if plain, _ := url.Parse("http://127.0.0.1:1"); upstreamAuthHeader(plain) != "" {
+		t.Error("an upstream with no user got credentials")
 	}
 }

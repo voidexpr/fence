@@ -4,6 +4,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -223,6 +224,17 @@ func (p *HTTPProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 }
 
+// upstreamAuthHeader returns the Proxy-Authorization header line for an
+// upstream proxy whose URL names a user, "" otherwise.
+func upstreamAuthHeader(u *url.URL) string {
+	if u == nil || u.User == nil {
+		return ""
+	}
+	password, _ := u.User.Password()
+	token := base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + password))
+	return "Proxy-Authorization: Basic " + token + "\r\n"
+}
+
 // handleConnectViaUpstream tunnels a CONNECT request through the upstream proxy.
 func (p *HTTPProxy) handleConnectViaUpstream(w http.ResponseWriter, r *http.Request, host string, port int, start time.Time) {
 	// Open a TCP connection to the upstream proxy.
@@ -245,8 +257,10 @@ func (p *HTTPProxy) handleConnectViaUpstream(w http.ResponseWriter, r *http.Requ
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
-	// Send CONNECT to the upstream proxy.
-	connectReq := fmt.Sprintf("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n\r\n", host, port, host, port)
+	// Send CONNECT to the upstream proxy, with the credentials its URL
+	// names (http://user:password@host:port): Go's transport sends them
+	// for plain HTTP requests, and a CONNECT written by hand must too.
+	connectReq := fmt.Sprintf("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n%s\r\n", host, port, host, port, upstreamAuthHeader(p.upstreamURL))
 	if _, err := upstreamConn.Write([]byte(connectReq)); err != nil {
 		p.logDebug("UPSTREAM CONNECT write failed: %v", err)
 		p.logRequest("CONNECT", fmt.Sprintf("https://%s:%d", host, port), host, 502, "UPSTREAM_ERROR", time.Since(start))
