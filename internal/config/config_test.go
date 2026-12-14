@@ -466,6 +466,32 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "config with macos sysctl settings",
+			setup: func(dir string) string {
+				path := filepath.Join(dir, "macos_sysctl.json")
+				content := `{"macos":{"sysctl":{"read":["kern.hostid","net.inet.*"]}}}`
+				_ = os.WriteFile(path, []byte(content), 0o600)
+				return path
+			},
+			wantNil: false,
+			wantErr: false,
+			checkConfig: func(t *testing.T, cfg *Config) {
+				if got := cfg.MacOS.Sysctl.Read; len(got) != 2 || got[0] != "kern.hostid" || got[1] != "net.inet.*" {
+					t.Fatalf("unexpected macos.sysctl.read: %v", got)
+				}
+			},
+		},
+		{
+			name: "macos sysctl entry with a wildcard inside",
+			setup: func(dir string) string {
+				path := filepath.Join(dir, "macos_sysctl_bad.json")
+				_ = os.WriteFile(path, []byte(`{"macos":{"sysctl":{"read":["net.*.tcp"]}}}`), 0o600)
+				return path
+			},
+			wantNil: true,
+			wantErr: true,
+		},
+		{
 			name: "invalid JSON",
 			setup: func(dir string) string {
 				path := filepath.Join(dir, "invalid.json")
@@ -1199,6 +1225,16 @@ func TestMerge(t *testing.T) {
 		}
 		if len(result.MacOS.Mach.Register) != 1 || result.MacOS.Mach.Register[0] != "org.chromium.Chromium.MachPortRendezvousServer" {
 			t.Errorf("unexpected macos.mach.register entries: %v", result.MacOS.Mach.Register)
+		}
+	})
+
+	t.Run("merge macos sysctl config", func(t *testing.T) {
+		base := &Config{MacOS: MacOSConfig{Sysctl: SysctlConfig{Read: []string{"kern.hostid"}}}}
+		override := &Config{MacOS: MacOSConfig{Sysctl: SysctlConfig{Read: []string{"kern.hostid", "net.inet.*"}}}}
+		result := Merge(base, override)
+
+		if got := result.MacOS.Sysctl.Read; len(got) != 2 || got[0] != "kern.hostid" || got[1] != "net.inet.*" {
+			t.Errorf("unexpected macos.sysctl.read entries: %v", got)
 		}
 	})
 

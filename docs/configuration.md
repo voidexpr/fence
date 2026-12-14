@@ -229,6 +229,7 @@ other platforms.
 |-------|-------------|
 | `mach.lookup` | Additional Mach/XPC services to allow for `mach-lookup`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all lookups. |
 | `mach.register` | Additional Mach/XPC services to allow for `mach-register`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all registrations. |
+| `sysctl.read` | Additional system values (sysctl) a command may read. Supports exact names, trailing-wildcard prefixes like `hw.optional.*`, and `*` to allow reading all of them. |
 
 Example:
 
@@ -255,6 +256,25 @@ a last resort when you intentionally want broad Mach access.
 
 If you're unsure which services a tool needs, run with `-m` to surface blocked
 `mach-lookup` / `mach-register` attempts.
+
+A command reads a built-in list of system values (hardware and kernel facts,
+about the list Apple gives every sandboxed app). A tool that reads another
+gets "Operation not permitted", often far from its cause: a keychain write
+failed this way before `security.mac.sandbox.sentinel` was on the list. Add
+the name to `sysctl.read`:
+
+```json
+{
+  "macos": {
+    "sysctl": {
+      "read": ["kern.hostid", "net.inet.*"]
+    }
+  }
+}
+```
+
+`-m` does not show a refused read of a system value. To find the name, run
+the tool under `"read": ["*"]`, then narrow the list down.
 
 ## Filesystem Configuration
 

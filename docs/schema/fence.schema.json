@@ -172,6 +172,21 @@
             }
           },
           "type": "object"
+        },
+        "sysctl": {
+          "additionalProperties": false,
+          "description": "System values (sysctl) the macOS Seatbelt backend lets a command read.",
+          "properties": {
+            "read": {
+              "description": "Additional system values (sysctl) the macOS sandbox may read. Supports exact names, trailing-wildcard prefixes like \"hw.optional.*\", and \"*\" to allow reading all of them.",
+              "items": {
+                "pattern": "^(\\*|[^*]+\\*?)$",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"

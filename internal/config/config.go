@@ -87,7 +87,15 @@ type DevicesConfig struct {
 
 // MacOSConfig defines macOS-specific sandbox controls.
 type MacOSConfig struct {
-	Mach MachConfig `json:"mach,omitempty" description:"Mach and XPC permissions for the macOS Seatbelt backend."`
+	Mach   MachConfig   `json:"mach,omitempty" description:"Mach and XPC permissions for the macOS Seatbelt backend."`
+	Sysctl SysctlConfig `json:"sysctl,omitempty" description:"System values (sysctl) the macOS Seatbelt backend lets a command read."`
+}
+
+// SysctlConfig defines additional system values (sysctl) a command may read
+// in macOS sandboxes. The built-in list covers what most tools read; a tool
+// that reads another fails with "Operation not permitted".
+type SysctlConfig struct {
+	Read []string `json:"read,omitempty" schema:"itemsPattern=^(\\*|[^*]+\\*?)$" description:"Additional system values (sysctl) the macOS sandbox may read. Supports exact names, trailing-wildcard prefixes like \"hw.optional.*\", and \"*\" to allow reading all of them."`
 }
 
 // MachConfig defines additional Mach/XPC permissions for macOS sandboxes.
@@ -439,6 +447,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("invalid macos.mach.register entry %q: %w", name, err)
 		}
 	}
+	for _, name := range c.MacOS.Sysctl.Read {
+		if err := validateMachServicePattern(name); err != nil {
+			return fmt.Errorf("invalid macos.sysctl.read entry %q: %w", name, err)
+		}
+	}
 
 	// strictDenyRead implies defaultDenyRead
 	if c.Filesystem.StrictDenyRead {
@@ -596,9 +609,11 @@ func validateDomainPattern(pattern string) error {
 	return nil
 }
 
+// validateMachServicePattern checks a name with an optional trailing '*':
+// a Mach service, and a sysctl name, which follow the same form.
 func validateMachServicePattern(pattern string) error {
 	if pattern == "" {
-		return errors.New("empty Mach service pattern")
+		return errors.New("empty pattern")
 	}
 	if pattern == "*" {
 		return nil
@@ -817,6 +832,9 @@ func Merge(base, override *Config) *Config {
 			Mach: MachConfig{
 				Lookup:   mergeStrings(base.MacOS.Mach.Lookup, override.MacOS.Mach.Lookup),
 				Register: mergeStrings(base.MacOS.Mach.Register, override.MacOS.Mach.Register),
+			},
+			Sysctl: SysctlConfig{
+				Read: mergeStrings(base.MacOS.Sysctl.Read, override.MacOS.Sysctl.Read),
 			},
 		},
 

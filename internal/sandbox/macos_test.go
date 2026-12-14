@@ -151,6 +151,7 @@ func buildMacOSParamsForTest(cfg *config.Config) MacOSSandboxParams {
 		AllowLocalOutbound:      allowLocalOutbound,
 		MachLookup:              cfg.MacOS.Mach.Lookup,
 		MachRegister:            cfg.MacOS.Mach.Register,
+		SysctlRead:              cfg.MacOS.Sysctl.Read,
 		DefaultDenyRead:         cfg.Filesystem.DefaultDenyRead,
 		StrictDenyRead:          cfg.Filesystem.StrictDenyRead,
 		ReadAllowPaths:          cfg.Filesystem.AllowRead,
@@ -237,6 +238,51 @@ func TestMacOS_DefaultSysctlAllowsKeychainWrite(t *testing.T) {
 	want := `(sysctl-name "security.mac.sandbox.sentinel")`
 	if !strings.Contains(profile, want) {
 		t.Fatalf("default profile should allow reading %q, got:\n%s", want, profile)
+	}
+}
+
+func TestMacOS_SysctlReadRules(t *testing.T) {
+	tests := []struct {
+		name            string
+		read            []string
+		wantContains    []string
+		wantNotContains []string
+	}{
+		{
+			name:         "exact name",
+			read:         []string{"kern.hostid"},
+			wantContains: []string{`(allow sysctl-read (sysctl-name "kern.hostid"))`},
+		},
+		{
+			name:         "prefix",
+			read:         []string{"net.inet.*"},
+			wantContains: []string{`(allow sysctl-read (sysctl-name-prefix "net.inet."))`},
+		},
+		{
+			name:            "all, whatever else is listed",
+			read:            []string{"kern.hostid", "*"},
+			wantContains:    []string{"(allow sysctl-read)\n"},
+			wantNotContains: []string{`(sysctl-name "kern.hostid")`},
+		},
+		{
+			name:            "none",
+			wantNotContains: []string{"User-specified readable sysctls"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			profile := GenerateSandboxProfile(MacOSSandboxParams{Command: "true", SysctlRead: tt.read})
+			for _, want := range tt.wantContains {
+				if !strings.Contains(profile, want) {
+					t.Errorf("profile should contain %q", want)
+				}
+			}
+			for _, not := range tt.wantNotContains {
+				if strings.Contains(profile, not) {
+					t.Errorf("profile should not contain %q", not)
+				}
+			}
+		})
 	}
 }
 

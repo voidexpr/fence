@@ -42,6 +42,7 @@ type MacOSSandboxParams struct {
 	AllowLocalOutbound      bool
 	MachLookup              []string
 	MachRegister            []string
+	SysctlRead              []string
 	DefaultDenyRead         bool
 	StrictDenyRead          bool
 	ReadAllowPaths          []string
@@ -290,6 +291,22 @@ func writeMachPermissionRules(profile *strings.Builder, operation string, patter
 	}
 	for _, pattern := range patterns {
 		profile.WriteString(buildMachPermissionRule(operation, pattern) + "\n")
+	}
+}
+
+// writeSysctlReadRules lets a command read more system values than the
+// built-in list: exact names, prefixes ("hw.optional.*"), or all ("*").
+func writeSysctlReadRules(profile *strings.Builder, patterns []string) {
+	if slices.Contains(patterns, "*") {
+		profile.WriteString("(allow sysctl-read)\n")
+		return
+	}
+	for _, pattern := range patterns {
+		if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
+			fmt.Fprintf(profile, "(allow sysctl-read (sysctl-name-prefix %s))\n", escapePath(prefix))
+			continue
+		}
+		fmt.Fprintf(profile, "(allow sysctl-read (sysctl-name %s))\n", escapePath(pattern))
 	}
 }
 
@@ -855,6 +872,11 @@ func GenerateSandboxProfile(params MacOSSandboxParams) string {
 		writeMachPermissionRules(&profile, "mach-register", params.MachRegister)
 		profile.WriteString("\n")
 	}
+	if len(params.SysctlRead) > 0 {
+		profile.WriteString("; User-specified readable sysctls\n")
+		writeSysctlReadRules(&profile, params.SysctlRead)
+		profile.WriteString("\n")
+	}
 
 	if len(params.DeniedExecPaths) > 0 {
 		profile.WriteString("; Runtime executable deny (applies to child processes)\n")
@@ -1063,6 +1085,7 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 		AllowLocalOutbound:      allowLocalOutbound,
 		MachLookup:              cfg.MacOS.Mach.Lookup,
 		MachRegister:            cfg.MacOS.Mach.Register,
+		SysctlRead:              cfg.MacOS.Sysctl.Read,
 		DefaultDenyRead:         cfg.Filesystem.DefaultDenyRead,
 		StrictDenyRead:          cfg.Filesystem.StrictDenyRead,
 		ReadAllowPaths:          readExposed,
