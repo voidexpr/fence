@@ -227,6 +227,19 @@ func TestMacOS_DefaultMachLookupAllowsDNSConfiguration(t *testing.T) {
 	}
 }
 
+// A keychain write names its temporary file from this sysctl: without it
+// `security add-generic-password` fails with "Operation not permitted".
+func TestMacOS_DefaultSysctlAllowsKeychainWrite(t *testing.T) {
+	profile := GenerateSandboxProfile(MacOSSandboxParams{
+		Command: "security add-generic-password -U -a a -s s -w x",
+	})
+
+	want := `(sysctl-name "security.mac.sandbox.sentinel")`
+	if !strings.Contains(profile, want) {
+		t.Fatalf("default profile should allow reading %q, got:\n%s", want, profile)
+	}
+}
+
 func TestMacOS_MachRegisterRules(t *testing.T) {
 	tests := []struct {
 		name         string
