@@ -35,19 +35,23 @@ type MacOSSandboxParams struct {
 	NeedsNetworkRestriction bool
 	HTTPProxyPort           int
 	SOCKSProxyPort          int
-	AllowUnixSockets        []string
-	AllowAllUnixSockets     bool
-	TMPDIRSocketPaths       []string
-	AllowLocalBinding       bool
-	AllowLocalOutbound      bool
-	MachLookup              []string
-	MachRegister            []string
-	SysctlRead              []string
-	DefaultDenyRead         bool
-	StrictDenyRead          bool
-	ReadAllowPaths          []string
-	ReadDenyPaths           []string
-	WriteAllowPaths         []string
+	// ExternalProxy says the two ports are one proxy of the caller's
+	// (Manager.SetExternalProxy): the command connects to it, and neither
+	// binds its port nor is given a proxy variable.
+	ExternalProxy       bool
+	AllowUnixSockets    []string
+	AllowAllUnixSockets bool
+	TMPDIRSocketPaths   []string
+	AllowLocalBinding   bool
+	AllowLocalOutbound  bool
+	MachLookup          []string
+	MachRegister        []string
+	SysctlRead          []string
+	DefaultDenyRead     bool
+	StrictDenyRead      bool
+	ReadAllowPaths      []string
+	ReadDenyPaths       []string
+	WriteAllowPaths     []string
 	// WriteCarveOutPaths are the allow entries that may reopen a denyWrite
 	// path. Fence's default write paths are deliberately not among them.
 	WriteCarveOutPaths []string
@@ -935,13 +939,17 @@ func GenerateSandboxProfile(params MacOSSandboxParams) string {
 			}
 		}
 
-		if params.HTTPProxyPort > 0 {
+		if params.ExternalProxy {
+			fmt.Fprintf(&profile, "(allow network-outbound (remote ip \"localhost:%d\"))\n", params.HTTPProxyPort)
+		}
+
+		if params.HTTPProxyPort > 0 && !params.ExternalProxy {
 			fmt.Fprintf(&profile, "(allow network-bind (local ip \"localhost:%d\"))\n", params.HTTPProxyPort)
 			fmt.Fprintf(&profile, "(allow network-inbound (local ip \"localhost:%d\"))\n", params.HTTPProxyPort)
 			fmt.Fprintf(&profile, "(allow network-outbound (remote ip \"localhost:%d\"))\n", params.HTTPProxyPort)
 		}
 
-		if params.SOCKSProxyPort > 0 {
+		if params.SOCKSProxyPort > 0 && !params.ExternalProxy {
 			fmt.Fprintf(&profile, "(allow network-bind (local ip \"localhost:%d\"))\n", params.SOCKSProxyPort)
 			fmt.Fprintf(&profile, "(allow network-inbound (local ip \"localhost:%d\"))\n", params.SOCKSProxyPort)
 			fmt.Fprintf(&profile, "(allow network-outbound (remote ip \"localhost:%d\"))\n", params.SOCKSProxyPort)
@@ -988,7 +996,7 @@ func GenerateSandboxProfile(params MacOSSandboxParams) string {
 // (kern.argmax), which a profile with a few hundred path rules exceeds. The
 // file's path is returned with the command; the caller removes it once the
 // command has run.
-func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, httpPort, socksPort int, exposedPorts []int, exposedHostPaths []exposedHostPath, debug bool, shellMode string, shellLogin bool) (wrapped string, profileFile string, err error) {
+func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, httpPort, socksPort int, exposedPorts []int, exposedHostPaths []exposedHostPath, debug bool, shellMode string, shellLogin bool, externalProxy bool) (wrapped string, profileFile string, err error) {
 	// In wildcard mode ("*"), still run the proxy for apps that respect
 	// HTTP_PROXY, but allow direct connections for apps that don't.
 	hasWildcardAllow := hasWildcardAllowedDomain(cfg)
@@ -1078,6 +1086,7 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 		NeedsNetworkRestriction: needsNetworkRestriction,
 		HTTPProxyPort:           httpPort,
 		SOCKSProxyPort:          socksPort,
+		ExternalProxy:           externalProxy,
 		AllowUnixSockets:        cfg.Network.AllowUnixSockets,
 		AllowAllUnixSockets:     cfg.Network.AllowAllUnixSockets,
 		TMPDIRSocketPaths:       expandMacOSPathAliases([]string{sandboxTMPDIR}),
@@ -1118,6 +1127,11 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 	}
 
 	proxyEnvs := GenerateProxyEnvVars(httpPort, socksPort)
+	if externalProxy {
+		// The caller sets the proxy variables: these would be on a command
+		// line, with the credentials its proxy asks for.
+		proxyEnvs = GenerateProxyEnvVars(0, 0)
+	}
 
 	// Build the command
 	// env VAR1=val1 VAR2=val2 sandbox-exec -f profileFile shell -c 'command'

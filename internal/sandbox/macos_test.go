@@ -96,7 +96,7 @@ func TestMacOS_WildcardAllowedDomainsRelaxesNetwork(t *testing.T) {
 // the test.
 func wrapCommandMacOSForTest(t *testing.T, cfg *config.Config, command, workingDir string, httpPort, socksPort int, exposedPorts []int, exposedHostPaths []exposedHostPath) string {
 	t.Helper()
-	_, profileFile, err := WrapCommandMacOS(cfg, command, workingDir, httpPort, socksPort, exposedPorts, exposedHostPaths, false, ShellModeDefault, false)
+	_, profileFile, err := WrapCommandMacOS(cfg, command, workingDir, httpPort, socksPort, exposedPorts, exposedHostPaths, false, ShellModeDefault, false, false)
 	if err != nil {
 		t.Fatalf("WrapCommandMacOS: %v", err)
 	}
@@ -1656,7 +1656,7 @@ func TestWrapCommandMacOS_PassesProfileAsFile(t *testing.T) {
 	for i := range 2000 {
 		cfg.Filesystem.AllowWrite = append(cfg.Filesystem.AllowWrite, fmt.Sprintf("/opt/many/path-%04d", i))
 	}
-	wrapped, profileFile, err := WrapCommandMacOS(cfg, "echo hello", "", 8080, 1080, nil, nil, false, ShellModeDefault, false)
+	wrapped, profileFile, err := WrapCommandMacOS(cfg, "echo hello", "", 8080, 1080, nil, nil, false, ShellModeDefault, false, false)
 	if err != nil {
 		t.Fatalf("WrapCommandMacOS: %v", err)
 	}
@@ -1695,7 +1695,7 @@ func TestWrapCommandMacOS_PassesProfileAsFile(t *testing.T) {
 		t.Errorf("profile folder should have mode 0700, got %v (err %v)", info.Mode(), err)
 	}
 
-	_, second, err := WrapCommandMacOS(cfg, "echo hello", "", 8080, 1080, nil, nil, false, ShellModeDefault, false)
+	_, second, err := WrapCommandMacOS(cfg, "echo hello", "", 8080, 1080, nil, nil, false, ShellModeDefault, false, false)
 	if err != nil {
 		t.Fatalf("WrapCommandMacOS: %v", err)
 	}

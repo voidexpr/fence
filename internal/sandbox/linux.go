@@ -27,9 +27,12 @@ type LinuxBridge struct {
 	SOCKSSocketPath string
 	HTTPProxyPort   int
 	SOCKSProxyPort  int
-	httpProcess     *exec.Cmd
-	socksProcess    *exec.Cmd
-	debug           bool
+	// External says the ports are a proxy of the caller's
+	// (Manager.SetExternalProxy): the command is given no proxy variable.
+	External     bool
+	httpProcess  *exec.Cmd
+	socksProcess *exec.Cmd
+	debug        bool
 }
 
 // ReverseBridge holds the socat bridge processes for inbound connections.

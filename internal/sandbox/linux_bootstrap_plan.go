@@ -116,14 +116,19 @@ func buildLinuxBootstrapPlan(
 			httpPort = bridge.HTTPProxyPort
 			socksPort = bridge.SOCKSProxyPort
 		}
-		for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
-			plan.Runtime.Set[key] = fmt.Sprintf("http://127.0.0.1:%d", httpPort)
+		// A proxy of the caller's: the caller sets the command's proxy
+		// variables, with credentials this plan, which travels on a
+		// command line, must not hold.
+		if !bridge.External {
+			for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+				plan.Runtime.Set[key] = fmt.Sprintf("http://127.0.0.1:%d", httpPort)
+			}
+			for _, key := range []string{"ALL_PROXY", "all_proxy"} {
+				plan.Runtime.Set[key] = fmt.Sprintf("socks5h://127.0.0.1:%d", socksPort)
+			}
+			plan.Runtime.Set["NO_PROXY"] = "localhost,127.0.0.1,::1"
+			plan.Runtime.Set["no_proxy"] = "localhost,127.0.0.1,::1"
 		}
-		for _, key := range []string{"ALL_PROXY", "all_proxy"} {
-			plan.Runtime.Set[key] = fmt.Sprintf("socks5h://127.0.0.1:%d", socksPort)
-		}
-		plan.Runtime.Set["NO_PROXY"] = "localhost,127.0.0.1,::1"
-		plan.Runtime.Set["no_proxy"] = "localhost,127.0.0.1,::1"
 	}
 
 	if reverseBridge != nil {

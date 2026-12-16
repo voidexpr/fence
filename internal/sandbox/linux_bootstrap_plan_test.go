@@ -422,3 +422,26 @@ func validLinuxBootstrapPlan() linuxBootstrapPlan {
 		},
 	}
 }
+
+// With a proxy of the caller's, the plan bridges to it as to fence's own
+// and sets no proxy variable: the caller sets them, with its credentials.
+func TestBuildLinuxBootstrapPlanExternalProxySetsNoProxyVariable(t *testing.T) {
+	for name, bridge := range map[string]*LinuxBridge{
+		"namespace": {HTTPSocketPath: "/tmp/fence-http.sock", SOCKSSocketPath: "/tmp/fence-socks.sock", External: true},
+		"direct":    {HTTPProxyPort: 41001, SOCKSProxyPort: 41001, External: true},
+	} {
+		plan, err := buildLinuxBootstrapPlan(&config.Config{}, "echo ok", bridge, nil, nil,
+			linuxBootstrapExecutables{Shell: linuxBootstrapShellPath, Fence: linuxBootstrapFencePath}, "-c", false, false, false)
+		if err != nil {
+			t.Fatalf("%s: buildLinuxBootstrapPlan() error = %v", name, err)
+		}
+		for key := range plan.Runtime.Set {
+			if strings.Contains(strings.ToLower(key), "proxy") {
+				t.Errorf("%s: the plan sets %s", name, key)
+			}
+		}
+		if name == "namespace" && len(plan.Bridges) != 2 {
+			t.Errorf("%s: bridges = %+v", name, plan.Bridges)
+		}
+	}
+}

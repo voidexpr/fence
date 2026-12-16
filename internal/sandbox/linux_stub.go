@@ -14,6 +14,9 @@ type LinuxBridge struct {
 	SOCKSSocketPath string
 	HTTPProxyPort   int
 	SOCKSProxyPort  int
+	// External says the ports are a proxy of the caller's
+	// (Manager.SetExternalProxy): the command is given no proxy variable.
+	External bool
 }
 
 // ReverseBridge is a stub for non-Linux platforms.

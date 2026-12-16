@@ -14,16 +14,17 @@ func (m *Manager) initializePlatformNetworking() error {
 	if useNetworkNamespace {
 		bridge, err := NewLinuxBridge(m.httpPort, m.socksPort, m.debug)
 		if err != nil {
-			_ = m.httpProxy.Stop()
-			_ = m.socksProxy.Stop()
+			m.stopProxies()
 			return fmt.Errorf("failed to initialize Linux bridge: %w", err)
 		}
 		m.linuxBridge = bridge
 	} else {
 		m.linuxBridge = newDirectLinuxBridge(m.httpPort, m.socksPort, m.debug)
-		if m.debug {
-			m.logDebug("Using direct host proxy ports (network namespace not active)")
-		}
+	}
+	// The caller's proxy: it sets the command's proxy variables itself.
+	m.linuxBridge.External = m.externalProxyPort > 0
+	if !useNetworkNamespace && m.debug {
+		m.logDebug("Using direct host proxy ports (network namespace not active)")
 	}
 
 	// Set up reverse bridge for exposed ports (inbound connections).
@@ -50,8 +51,7 @@ func (m *Manager) initializePlatformNetworking() error {
 		reverseBridge, err := NewReverseBridge(exposures, m.debug)
 		if err != nil {
 			m.linuxBridge.Cleanup()
-			_ = m.httpProxy.Stop()
-			_ = m.socksProxy.Stop()
+			m.stopProxies()
 			return fmt.Errorf("failed to initialize reverse bridge: %w", err)
 		}
 		m.reverseBridge = reverseBridge
@@ -71,8 +71,7 @@ func (m *Manager) initializePlatformNetworking() error {
 					m.reverseBridge.Cleanup()
 				}
 				m.linuxBridge.Cleanup()
-				_ = m.httpProxy.Stop()
-				_ = m.socksProxy.Stop()
+				m.stopProxies()
 				return fmt.Errorf("failed to initialize localhost-outbound bridge: %w", err)
 			}
 			m.localOutboundBridge = loBridge
@@ -86,4 +85,15 @@ func (m *Manager) initializePlatformNetworking() error {
 	}
 
 	return nil
+}
+
+// externalProxyPortInSandbox is the port the sandboxed command reaches the
+// caller's proxy on. In a network namespace the command has a loopback of
+// its own, where the bootstrap carries its HTTP proxy port to the proxy;
+// without one it shares this machine's, and the port is the proxy's own.
+func (m *Manager) externalProxyPortInSandbox() int {
+	if m.linuxBridge != nil && m.linuxBridge.HTTPSocketPath != "" {
+		return linuxBootstrapHTTPProxyPort
+	}
+	return m.externalProxyPort
 }

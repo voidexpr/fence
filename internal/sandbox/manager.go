@@ -3,8 +3,10 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 
 	"github.com/fencesandbox/fence/internal/config"
@@ -114,14 +116,17 @@ type Manager struct {
 	localOutboundBridge *LocalOutboundBridge
 	httpPort            int
 	socksPort           int
-	service             ServiceOptions
-	exposedHostPaths    []exposedHostPath
-	shellMode           string
-	shellLogin          bool
-	linuxHelperPath     string
-	debug               bool
-	monitor             bool
-	initialized         bool
+	// externalProxyPort is the caller's own proxy on this machine's
+	// loopback (SetExternalProxy); 0 when fence runs its own two.
+	externalProxyPort int
+	service           ServiceOptions
+	exposedHostPaths  []exposedHostPath
+	shellMode         string
+	shellLogin        bool
+	linuxHelperPath   string
+	debug             bool
+	monitor           bool
+	initialized       bool
 
 	// profileFiles are the Seatbelt profile files of the commands wrapped on
 	// macOS. A wrapped command reads its file when it starts, so they are kept
@@ -144,6 +149,98 @@ func NewManager(cfg *config.Config, debug, monitor bool) *Manager {
 		shellMode: ShellModeDefault,
 		debug:     debug,
 		monitor:   monitor,
+	}
+}
+
+// SetExternalProxy has the sandbox use a proxy the caller runs, in place of
+// fence's own two, which are then not started. The proxy listens on port
+// of this machine's loopback and takes HTTP and SOCKS5 there. The
+// sandboxed command reaches that port and nothing else of the network
+// (beyond what the config's local and Unix-socket settings open): what it
+// may reach through the proxy is the proxy's to decide and to log, so the
+// config's allowedDomains, deniedDomains and upstreamProxy must be empty.
+//
+// fence sets no proxy variable for the command in this mode: it would have
+// to write the proxy's credentials on a command line, which other
+// processes read. The caller sets HTTP_PROXY, ALL_PROXY and the like in
+// the environment it starts the wrapped command with, pointing at
+// ExternalProxyAddr.
+//
+// Must be called before Initialize.
+func (m *Manager) SetExternalProxy(port int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("SetExternalProxy: port %d is not in range 1-65535", port)
+	}
+	if m.initialized {
+		return fmt.Errorf("SetExternalProxy: the sandbox is initialized already")
+	}
+	m.externalProxyPort = port
+	return nil
+}
+
+// ExternalProxyAddr is where the sandboxed command reaches the caller's
+// proxy (SetExternalProxy), as HOST:PORT: the address to put in the
+// command's proxy variables. On Linux with a network namespace it is not
+// the proxy's own port: the command has its own loopback, where fence
+// carries one port to the proxy. Empty without an external proxy, and
+// before Initialize.
+func (m *Manager) ExternalProxyAddr() string {
+	if m.externalProxyPort == 0 || !m.initialized {
+		return ""
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(m.externalProxyPortInSandbox()))
+}
+
+// checkExternalProxy refuses a config that asks fence's own proxies to
+// decide while the caller's proxy does.
+func (m *Manager) checkExternalProxy() error {
+	if m.config == nil {
+		return nil
+	}
+	n := m.config.Network
+	if len(n.AllowedDomains) > 0 || len(n.DeniedDomains) > 0 || n.UpstreamProxy != "" {
+		return fmt.Errorf("with an external proxy (SetExternalProxy) the config's allowedDomains, deniedDomains and upstreamProxy must be empty: that proxy decides what the command reaches")
+	}
+	return nil
+}
+
+// startProxies starts fence's own HTTP and SOCKS proxies, or takes the
+// caller's proxy as both.
+func (m *Manager) startProxies() error {
+	if m.externalProxyPort > 0 {
+		if err := m.checkExternalProxy(); err != nil {
+			return err
+		}
+		m.httpPort, m.socksPort = m.externalProxyPort, m.externalProxyPort
+		return nil
+	}
+	filter := proxy.CreateDomainFilter(m.config, m.debug)
+	route := proxy.CreateRouteFunc(m.config, m.debug)
+	upstreamURL := proxy.ParseUpstreamProxyURL(m.config)
+	m.httpProxy = proxy.NewHTTPProxy(route, upstreamURL, m.debug, m.monitor)
+	httpPort, err := m.httpProxy.Start()
+	if err != nil {
+		return fmt.Errorf("failed to start HTTP proxy: %w", err)
+	}
+	m.httpPort = httpPort
+
+	m.socksProxy = proxy.NewSOCKSProxy(filter, m.debug, m.monitor)
+	socksPort, err := m.socksProxy.Start()
+	if err != nil {
+		m.stopProxies()
+		return fmt.Errorf("failed to start SOCKS proxy: %w", err)
+	}
+	m.socksPort = socksPort
+	return nil
+}
+
+// stopProxies stops the proxies fence started itself, if any.
+func (m *Manager) stopProxies() {
+	if m.httpProxy != nil {
+		_ = m.httpProxy.Stop()
+	}
+	if m.socksProxy != nil {
+		_ = m.socksProxy.Stop()
 	}
 }
 
@@ -228,26 +325,12 @@ func (m *Manager) Initialize() error {
 		return fmt.Errorf("sandbox is not supported on platform: %s", platform.Detect())
 	}
 
-	filter := proxy.CreateDomainFilter(m.config, m.debug)
-
-	route := proxy.CreateRouteFunc(m.config, m.debug)
-	upstreamURL := proxy.ParseUpstreamProxyURL(m.config)
-	m.httpProxy = proxy.NewHTTPProxy(route, upstreamURL, m.debug, m.monitor)
-	httpPort, err := m.httpProxy.Start()
-	if err != nil {
-		return fmt.Errorf("failed to start HTTP proxy: %w", err)
+	if err := m.startProxies(); err != nil {
+		return err
 	}
-	m.httpPort = httpPort
-
-	m.socksProxy = proxy.NewSOCKSProxy(filter, m.debug, m.monitor)
-	socksPort, err := m.socksProxy.Start()
-	if err != nil {
-		_ = m.httpProxy.Stop()
-		return fmt.Errorf("failed to start SOCKS proxy: %w", err)
-	}
-	m.socksPort = socksPort
 
 	if err := m.initializePlatformNetworking(); err != nil {
+		m.stopProxies()
 		return err
 	}
 
@@ -284,7 +367,7 @@ func (m *Manager) WrapCommandInDir(command string, workingDir string) (string, e
 	workingDir = ResolveSandboxWorkingDir(workingDir)
 	switch plat {
 	case platform.MacOS:
-		wrapped, profileFile, err := WrapCommandMacOS(m.config, command, workingDir, m.httpPort, m.socksPort, m.service.resolvedPorts(), m.exposedHostPaths, m.debug, m.shellMode, m.shellLogin)
+		wrapped, profileFile, err := WrapCommandMacOS(m.config, command, workingDir, m.httpPort, m.socksPort, m.service.resolvedPorts(), m.exposedHostPaths, m.debug, m.shellMode, m.shellLogin, m.externalProxyPort > 0)
 		if err != nil {
 			return "", err
 		}
@@ -322,12 +405,7 @@ func (m *Manager) Cleanup() {
 	if m.linuxBridge != nil {
 		m.linuxBridge.Cleanup()
 	}
-	if m.httpProxy != nil {
-		_ = m.httpProxy.Stop()
-	}
-	if m.socksProxy != nil {
-		_ = m.socksProxy.Stop()
-	}
+	m.stopProxies()
 	m.profileFilesMu.Lock()
 	for _, profileFile := range m.profileFiles {
 		_ = os.Remove(profileFile)
