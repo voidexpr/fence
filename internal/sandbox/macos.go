@@ -44,14 +44,19 @@ type MacOSSandboxParams struct {
 	TMPDIRSocketPaths   []string
 	AllowLocalBinding   bool
 	AllowLocalOutbound  bool
-	MachLookup          []string
-	MachRegister        []string
-	SysctlRead          []string
-	DefaultDenyRead     bool
-	StrictDenyRead      bool
-	ReadAllowPaths      []string
-	ReadDenyPaths       []string
-	WriteAllowPaths     []string
+	// LocalOutboundPorts narrow AllowLocalOutbound to these ports of
+	// localhost, when there are any. LocalBindingPorts are ports the
+	// command listens on, and connects to, without AllowLocalBinding.
+	LocalOutboundPorts []int
+	LocalBindingPorts  []int
+	MachLookup         []string
+	MachRegister       []string
+	SysctlRead         []string
+	DefaultDenyRead    bool
+	StrictDenyRead     bool
+	ReadAllowPaths     []string
+	ReadDenyPaths      []string
+	WriteAllowPaths    []string
 	// WriteCarveOutPaths are the allow entries that may reopen a denyWrite
 	// path. Fence's default write paths are deliberately not among them.
 	WriteCarveOutPaths []string
@@ -906,9 +911,21 @@ func GenerateSandboxProfile(params MacOSSandboxParams) string {
 			// must be on the remote end: "local ip" names the socket's own
 			// address, which an unbound outgoing socket also matches, so it
 			// would allow connections to any destination.
-			if params.AllowLocalOutbound {
+			if params.AllowLocalOutbound && len(params.LocalOutboundPorts) == 0 {
 				profile.WriteString(`(allow network-outbound (remote ip "localhost:*"))
 `)
+			}
+		}
+
+		for _, port := range params.LocalBindingPorts {
+			fmt.Fprintf(&profile, `(allow network-bind (local ip "localhost:%[1]d"))
+(allow network-inbound (local ip "localhost:%[1]d"))
+(allow network-outbound (remote ip "localhost:%[1]d"))
+`, port)
+		}
+		if params.AllowLocalOutbound {
+			for _, port := range params.LocalOutboundPorts {
+				fmt.Fprintf(&profile, "(allow network-outbound (remote ip \"localhost:%d\"))\n", port)
 			}
 		}
 
@@ -1092,6 +1109,8 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 		TMPDIRSocketPaths:       expandMacOSPathAliases([]string{sandboxTMPDIR}),
 		AllowLocalBinding:       allowLocalBinding,
 		AllowLocalOutbound:      allowLocalOutbound,
+		LocalOutboundPorts:      cfg.Network.AllowLocalOutboundPorts,
+		LocalBindingPorts:       cfg.Network.AllowLocalBindingPorts,
 		MachLookup:              cfg.MacOS.Mach.Lookup,
 		MachRegister:            cfg.MacOS.Mach.Register,
 		SysctlRead:              cfg.MacOS.Sysctl.Read,

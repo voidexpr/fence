@@ -47,12 +47,18 @@ type NetworkConfig struct {
 	AllowAllUnixSockets bool     `json:"allowAllUnixSockets,omitempty" description:"If true, allow connections to any Unix socket path. Overrides allowUnixSockets."`
 	AllowLocalBinding   bool     `json:"allowLocalBinding,omitempty" description:"Allow the sandbox to bind to local network ports. Enable this when the sandboxed process needs to run a local server."`
 	AllowLocalOutbound  *bool    `json:"allowLocalOutbound,omitempty" description:"Allow outbound connections to localhost and loopback addresses. If omitted, inherits the value of allowLocalBinding."`
+	// AllowLocalBindingPorts serves single ports without opening every one
+	// (allowLocalBinding): on macOS the sandbox shares this machine's
+	// loopback, where an open port is open to every process. Linux needs no
+	// rule: the sandbox has a loopback of its own.
+	AllowLocalBindingPorts []int `json:"allowLocalBindingPorts,omitempty" description:"macOS-only. TCP ports of localhost the sandbox may listen on, and connect to itself, when allowLocalBinding is false. Ignored on Linux, where the sandbox has its own loopback."`
 	// AllowLocalOutboundPorts is required on Linux for host-loopback access.
-	// macOS reaches any localhost port when allowLocalOutbound is true; Linux
+	// On macOS it narrows allowLocalOutbound to the ports listed; without
+	// one, allowLocalOutbound reaches any localhost port there. Linux
 	// keeps --unshare-net so the sandbox's loopback is isolated from the
 	// host's, and each listed port is bridged back to both host 127.0.0.1:<port>
 	// and host [::1]:<port> (some dev servers, e.g. Node/Vite, bind IPv6-only).
-	AllowLocalOutboundPorts []int             `json:"allowLocalOutboundPorts,omitempty" description:"Linux-only. TCP ports on the host's loopback (127.0.0.1 and ::1) that the sandbox may connect to when allowLocalOutbound is true. Each listed port is forwarded from sandbox loopback to host loopback via a per-port bridge, on both IPv4 and IPv6. Ignored on macOS (which allows arbitrary localhost ports when allowLocalOutbound is true)."`
+	AllowLocalOutboundPorts []int             `json:"allowLocalOutboundPorts,omitempty" description:"TCP ports on the host's loopback (127.0.0.1 and ::1) that the sandbox may connect to when allowLocalOutbound is true. Required on Linux, where each listed port is forwarded from sandbox loopback to host loopback via a per-port bridge, on both IPv4 and IPv6. On macOS the ports listed are the only ones reachable; with none listed, any localhost port is."`
 	HTTPProxyPort           int               `json:"httpProxyPort,omitempty" description:"Port for the internal HTTP proxy used to enforce domain filtering. Set automatically by fence; only override for advanced configurations."`
 	SOCKSProxyPort          int               `json:"socksProxyPort,omitempty" description:"Port for the internal SOCKS proxy used to enforce domain filtering. Set automatically by fence; only override for advanced configurations."`
 	UpstreamProxy           string            `json:"upstreamProxy,omitempty" description:"Optional upstream HTTP proxy URL (e.g. http://127.0.0.1:8080). When set, grey-zone traffic (not matched by allowedDomains, not hard-blocked by deniedDomains) is forwarded to this proxy instead of being denied. Intended for use with tools like mitmproxy for interactive inspection."`
@@ -437,6 +443,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("invalid network.allowLocalOutboundPorts entry %d (expected 1-65535)", port)
 		}
 	}
+	for _, port := range c.Network.AllowLocalBindingPorts {
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("invalid network.allowLocalBindingPorts entry %d (expected 1-65535)", port)
+		}
+	}
 	for _, name := range c.MacOS.Mach.Lookup {
 		if err := validateMachServicePattern(name); err != nil {
 			return fmt.Errorf("invalid macos.mach.lookup entry %q: %w", name, err)
@@ -789,6 +800,7 @@ func Merge(base, override *Config) *Config {
 			AllowLocalOutbound: mergeOptionalBool(base.Network.AllowLocalOutbound, override.Network.AllowLocalOutbound),
 
 			// Append int slices (base first, then override additions), deduped
+			AllowLocalBindingPorts:  mergeInts(base.Network.AllowLocalBindingPorts, override.Network.AllowLocalBindingPorts),
 			AllowLocalOutboundPorts: mergeInts(base.Network.AllowLocalOutboundPorts, override.Network.AllowLocalOutboundPorts),
 
 			// Port fields: override wins if non-zero

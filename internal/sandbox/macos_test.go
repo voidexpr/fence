@@ -149,6 +149,8 @@ func buildMacOSParamsForTest(cfg *config.Config) MacOSSandboxParams {
 		TMPDIRSocketPaths:       expandMacOSPathAliases([]string{sandboxTMPDIR}),
 		AllowLocalBinding:       allowLocalBinding,
 		AllowLocalOutbound:      allowLocalOutbound,
+		LocalOutboundPorts:      cfg.Network.AllowLocalOutboundPorts,
+		LocalBindingPorts:       cfg.Network.AllowLocalBindingPorts,
 		MachLookup:              cfg.MacOS.Mach.Lookup,
 		MachRegister:            cfg.MacOS.Mach.Register,
 		SysctlRead:              cfg.MacOS.Sysctl.Read,
@@ -1722,5 +1724,41 @@ func TestWriteMacOSProfile_RefusesAFolderOpenToOthers(t *testing.T) {
 	}
 	if _, err := writeMacOSProfile(link, "(version 1)"); err == nil {
 		t.Error("expected a symlink to be refused")
+	}
+}
+
+// Single ports of localhost: the ones listed and no other, whether or not
+// the command may listen; a port it serves is opened both ways.
+func TestMacOS_LocalhostSinglePorts(t *testing.T) {
+	yes := true
+	outbound := func(port string) string { return `(allow network-outbound (remote ip "localhost:` + port + `"))` }
+	profile := GenerateSandboxProfile(buildMacOSParamsForTest(&config.Config{Network: config.NetworkConfig{
+		AllowLocalOutbound: &yes, AllowLocalOutboundPorts: []int{5432, 6379}, AllowLocalBindingPorts: []int{3000},
+	}}))
+	for _, want := range []string{outbound("5432"), outbound("6379"), outbound("3000"),
+		`(allow network-bind (local ip "localhost:3000"))`, `(allow network-inbound (local ip "localhost:3000"))`} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("the profile lacks %s", want)
+		}
+	}
+	if strings.Contains(profile, `localhost:*`) {
+		t.Error("the profile opens every port of localhost")
+	}
+
+	// Listed ports narrow the outbound side of a command that listens anywhere.
+	profile = GenerateSandboxProfile(buildMacOSParamsForTest(&config.Config{Network: config.NetworkConfig{
+		AllowLocalBinding: true, AllowLocalOutboundPorts: []int{5432},
+	}}))
+	if strings.Contains(profile, outbound("*")) || !strings.Contains(profile, outbound("5432")) || !strings.Contains(profile, `(allow network-bind (local ip "localhost:*"))`) {
+		t.Errorf("binding open, outbound to one port:\n%s", profile)
+	}
+
+	// Not allowed at all: the list opens nothing.
+	no := false
+	profile = GenerateSandboxProfile(buildMacOSParamsForTest(&config.Config{Network: config.NetworkConfig{
+		AllowLocalOutbound: &no, AllowLocalOutboundPorts: []int{5432},
+	}}))
+	if strings.Contains(profile, outbound("5432")) {
+		t.Error("a port was opened with allowLocalOutbound false")
 	}
 }

@@ -22,6 +22,7 @@ type cleanNetworkConfig struct {
 	AllowAllUnixSockets     bool              `json:"allowAllUnixSockets,omitempty"`
 	AllowLocalBinding       bool              `json:"allowLocalBinding,omitempty"`
 	AllowLocalOutbound      *bool             `json:"allowLocalOutbound,omitempty"`
+	AllowLocalBindingPorts  []int             `json:"allowLocalBindingPorts,omitempty"`
 	AllowLocalOutboundPorts []int             `json:"allowLocalOutboundPorts,omitempty"`
 	HTTPProxyPort           int               `json:"httpProxyPort,omitempty"`
 	SOCKSProxyPort          int               `json:"socksProxyPort,omitempty"`
@@ -114,6 +115,7 @@ func MarshalConfigJSON(cfg *Config) ([]byte, error) {
 		AllowAllUnixSockets:     cfg.Network.AllowAllUnixSockets,
 		AllowLocalBinding:       cfg.Network.AllowLocalBinding,
 		AllowLocalOutbound:      cfg.Network.AllowLocalOutbound,
+		AllowLocalBindingPorts:  cfg.Network.AllowLocalBindingPorts,
 		AllowLocalOutboundPorts: cfg.Network.AllowLocalOutboundPorts,
 		HTTPProxyPort:           cfg.Network.HTTPProxyPort,
 		SOCKSProxyPort:          cfg.Network.SOCKSProxyPort,
@@ -202,6 +204,7 @@ func isNetworkEmpty(n cleanNetworkConfig) bool {
 		!n.AllowAllUnixSockets &&
 		!n.AllowLocalBinding &&
 		n.AllowLocalOutbound == nil &&
+		len(n.AllowLocalBindingPorts) == 0 &&
 		len(n.AllowLocalOutboundPorts) == 0 &&
 		n.HTTPProxyPort == 0 &&
 		n.SOCKSProxyPort == 0 &&
