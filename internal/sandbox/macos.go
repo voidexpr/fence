@@ -333,7 +333,10 @@ func generateReadRules(defaultDenyRead, strictDenyRead bool, allowPaths, denyPat
 	if defaultDenyRead {
 		// When defaultDenyRead is enabled:
 		// 1. Allow file-read-metadata globally (needed for directory traversal, stat, etc.)
-		// 2. Allow file-read-data only for system paths + user-specified allowRead paths
+		// 2. Allow file-read-data and file-read-xattr only for system paths +
+		//    user-specified allowRead paths. Extended attributes are an operation
+		//    of their own: without it a backup tool reports every file as
+		//    unreadable, and a tool that asks for one attribute is told no.
 		// This lets programs see what files exist but not read their contents.
 
 		// Allow metadata operations globally (stat, readdir, etc.) and root dir (for path resolution)
@@ -343,10 +346,12 @@ func generateReadRules(defaultDenyRead, strictDenyRead bool, allowPaths, denyPat
 		// Allow reading data from essential system paths
 		if !strictDenyRead {
 			for _, systemPath := range GetDefaultReadablePaths() {
-				builder.addRule(
-					"(allow file-read-data",
-					fmt.Sprintf("  (subpath %s))", escapePath(systemPath)),
-				)
+				for _, op := range seatbeltReadOps {
+					builder.addRule(
+						fmt.Sprintf("(allow %s", op),
+						fmt.Sprintf("  (subpath %s))", escapePath(systemPath)),
+					)
+				}
 			}
 		}
 
@@ -355,14 +360,15 @@ func generateReadRules(defaultDenyRead, strictDenyRead bool, allowPaths, denyPat
 			// Emit both /tmp and /private/tmp spellings so the allow matches the
 			// kernel-resolved path (see seatbeltPathSpellings).
 			for _, normalized := range seatbeltPathSpellings(pathPattern) {
-				if ContainsGlobChars(normalized) {
-					regex := GlobToRegex(normalized)
-					builder.addRule(buildFileSystemRegexRule("allow file-read-data", regex, ""))
-				} else {
-					builder.addRule(
-						"(allow file-read-data",
-						fmt.Sprintf("  (subpath %s))", escapePath(normalized)),
-					)
+				for _, op := range seatbeltReadOps {
+					if ContainsGlobChars(normalized) {
+						builder.addRule(buildFileSystemRegexRule("allow "+op, GlobToRegex(normalized), ""))
+					} else {
+						builder.addRule(
+							fmt.Sprintf("(allow %s", op),
+							fmt.Sprintf("  (subpath %s))", escapePath(normalized)),
+						)
+					}
 				}
 			}
 		}
@@ -378,8 +384,8 @@ func generateReadRules(defaultDenyRead, strictDenyRead bool, allowPaths, denyPat
 	// deny the same specific operations that were allowed.
 	ops := []string{"file-read*"}
 	if defaultDenyRead {
-		// In defaultDenyRead mode, we explicitly allowed these two classes.
-		ops = append(ops, "file-read-data", "file-read-metadata")
+		// In defaultDenyRead mode, we explicitly allowed these three classes.
+		ops = append(ops, "file-read-data", "file-read-metadata", "file-read-xattr")
 	}
 
 	for _, pathPattern := range denyPaths {
@@ -396,6 +402,10 @@ func generateReadRules(defaultDenyRead, strictDenyRead bool, allowPaths, denyPat
 
 	return append(builder.rules, generateReadCarveOutRules(newPathPolicy(allowPaths, denyPaths), ops, logTag)...)
 }
+
+// seatbeltReadOps are the operations that open a path for reading in
+// defaultDenyRead mode, one rule each.
+var seatbeltReadOps = []string{"file-read-data", "file-read-xattr"}
 
 // seatbeltReadSpellings is seatbeltPathSpellings plus two spellings of a
 // literal path: the one with its existing ancestors resolved when the path

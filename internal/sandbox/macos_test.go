@@ -1762,3 +1762,18 @@ func TestMacOS_LocalhostSinglePorts(t *testing.T) {
 		t.Error("a port was opened with allowLocalOutbound false")
 	}
 }
+
+// With reading closed by default, a readable path gives its extended
+// attributes too, and a denied one inside it does not.
+func TestMacOS_DefaultDenyRead_ExtendedAttributes(t *testing.T) {
+	rules := generateReadRules(true, false, []string{"/Users/u/proj"}, []string{"/Users/u/proj/private"}, "tag")
+	for path, want := range map[string]bool{
+		"/Users/u/proj/f":         true,
+		"/Users/u/proj/private/f": false,
+		"/Users/u/other":          false,
+	} {
+		if got := seatbeltReadVerdict(t, rules, "file-read-xattr", path); got != want {
+			t.Errorf("attributes of %s readable = %v, want %v", path, got, want)
+		}
+	}
+}
