@@ -301,7 +301,22 @@ func writeMachPermissionRules(profile *strings.Builder, operation string, patter
 	}
 	for _, pattern := range patterns {
 		profile.WriteString(buildMachPermissionRule(operation, pattern) + "\n")
+		if operation == "mach-lookup" {
+			profile.WriteString(buildXPCLookupRule(pattern) + "\n")
+		}
 	}
+}
+
+// buildXPCLookupRule allows looking up the XPC service of a name or prefix:
+// a service bundled with a framework or an app extension is looked up by
+// its XPC service name, which a global-name rule does not match. The
+// system's log writes such a lookup as "NAME (xpc)", and a refused one is
+// often not logged at all: a lookup entry covers both.
+func buildXPCLookupRule(pattern string) string {
+	if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
+		return fmt.Sprintf("(allow mach-lookup (xpc-service-name-prefix %s))", escapePath(prefix))
+	}
+	return fmt.Sprintf("(allow mach-lookup (xpc-service-name %s))", escapePath(pattern))
 }
 
 // writeSystemInfoRules lets a command ask for kinds of system information

@@ -228,7 +228,7 @@ other platforms.
 
 | Field | Description |
 |-------|-------------|
-| `mach.lookup` | Additional Mach/XPC services to allow for `mach-lookup`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all lookups. |
+| `mach.lookup` | Additional Mach/XPC services to allow for `mach-lookup`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all lookups. Each entry also allows the XPC service of that name (a service bundled with a framework or an app extension, logged as `NAME (xpc)`). |
 | `mach.register` | Additional Mach/XPC services to allow for `mach-register`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all registrations. |
 | `sysctl.read` | Additional system values (sysctl) a command may read. Supports exact names, trailing-wildcard prefixes like `hw.optional.*`, and `*` to allow reading all of them. |
 | `systemInfo` | Kinds of system information (Seatbelt `system-info`) a command may ask for, which the profile refuses otherwise: `vfs.disk-space` (the free space of a volume), `net.link.addr`. `*` allows them all. |

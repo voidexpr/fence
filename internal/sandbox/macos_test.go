@@ -174,14 +174,20 @@ func TestMacOS_MachLookupRules(t *testing.T) {
 		wantContains []string
 	}{
 		{
-			name:         "exact mach lookup",
-			lookup:       []string{"com.apple.CoreSimulator.CoreSimulatorService"},
-			wantContains: []string{`(allow mach-lookup (global-name "com.apple.CoreSimulator.CoreSimulatorService"))`},
+			name:   "exact mach lookup",
+			lookup: []string{"com.apple.CoreSimulator.CoreSimulatorService"},
+			wantContains: []string{
+				`(allow mach-lookup (global-name "com.apple.CoreSimulator.CoreSimulatorService"))`,
+				`(allow mach-lookup (xpc-service-name "com.apple.CoreSimulator.CoreSimulatorService"))`,
+			},
 		},
 		{
-			name:         "wildcard mach lookup",
-			lookup:       []string{"org.chromium.*"},
-			wantContains: []string{`(allow mach-lookup (global-name-regex #"^org\.chromium\."))`},
+			name:   "wildcard mach lookup",
+			lookup: []string{"org.chromium.*"},
+			wantContains: []string{
+				`(allow mach-lookup (global-name-regex #"^org\.chromium\."))`,
+				`(allow mach-lookup (xpc-service-name-prefix "org.chromium."))`,
+			},
 		},
 		{
 			name:         "allow all mach lookup",
