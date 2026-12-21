@@ -154,6 +154,7 @@ func buildMacOSParamsForTest(cfg *config.Config) MacOSSandboxParams {
 		MachLookup:              cfg.MacOS.Mach.Lookup,
 		MachRegister:            cfg.MacOS.Mach.Register,
 		SysctlRead:              cfg.MacOS.Sysctl.Read,
+		SystemInfo:              cfg.MacOS.SystemInfo,
 		DefaultDenyRead:         cfg.Filesystem.DefaultDenyRead,
 		StrictDenyRead:          cfg.Filesystem.StrictDenyRead,
 		ReadAllowPaths:          cfg.Filesystem.AllowRead,
@@ -240,6 +241,35 @@ func TestMacOS_DefaultSysctlAllowsKeychainWrite(t *testing.T) {
 	want := `(sysctl-name "security.mac.sandbox.sentinel")`
 	if !strings.Contains(profile, want) {
 		t.Fatalf("default profile should allow reading %q, got:\n%s", want, profile)
+	}
+}
+
+// The kinds of system information listed are allowed by kind, or all of
+// them with "*"; the profile refuses system-info otherwise (deny default).
+func TestMacOS_SystemInfoRules(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		kinds           []string
+		wantContains    []string
+		wantNotContains []string
+	}{
+		{"one kind", []string{"vfs.disk-space"}, []string{`(allow system-info (info-type "vfs.disk-space"))`}, []string{"(allow system-info)\n"}},
+		{"all, whatever else is listed", []string{"vfs.disk-space", "*"}, []string{"(allow system-info)\n"}, []string{"info-type"}},
+		{"none", nil, nil, []string{"allow system-info"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			profile := GenerateSandboxProfile(MacOSSandboxParams{Command: "true", SystemInfo: tt.kinds})
+			for _, want := range tt.wantContains {
+				if !strings.Contains(profile, want) {
+					t.Errorf("profile should contain %q", want)
+				}
+			}
+			for _, not := range tt.wantNotContains {
+				if strings.Contains(profile, not) {
+					t.Errorf("profile should not contain %q", not)
+				}
+			}
+		})
 	}
 }
 

@@ -69,6 +69,7 @@ func TestMarshalConfigJSON_IncludesExtendedSections(t *testing.T) {
 	cfg.MacOS.Mach.Lookup = []string{"org.chromium.*"}
 	cfg.MacOS.Mach.Register = []string{"org.chromium.Chromium.MachPortRendezvousServer"}
 	cfg.MacOS.Sysctl.Read = []string{"kern.hostid"}
+	cfg.MacOS.SystemInfo = []string{"vfs.disk-space"}
 	cfg.Command.AcceptSharedBinaryCannotRuntimeDeny = []string{"python"}
 	cfg.Command.RuntimeExecPolicy = RuntimeExecPolicyArgv
 	cfg.SSH.AllowedHosts = []string{"*.example.com"}
@@ -98,6 +99,8 @@ func TestMarshalConfigJSON_IncludesExtendedSections(t *testing.T) {
 	assert.Contains(t, output, `"org.chromium.Chromium.MachPortRendezvousServer"`)
 	assert.Contains(t, output, `"sysctl": {`)
 	assert.Contains(t, output, `"kern.hostid"`)
+	assert.Contains(t, output, `"systemInfo": [`)
+	assert.Contains(t, output, `"vfs.disk-space"`)
 	assert.Contains(t, output, `"acceptSharedBinaryCannotRuntimeDeny": [`)
 	assert.Contains(t, output, `"python"`)
 	assert.Contains(t, output, `"runtimeExecPolicy": "argv"`)

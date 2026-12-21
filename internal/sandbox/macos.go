@@ -52,6 +52,7 @@ type MacOSSandboxParams struct {
 	MachLookup         []string
 	MachRegister       []string
 	SysctlRead         []string
+	SystemInfo         []string
 	DefaultDenyRead    bool
 	StrictDenyRead     bool
 	ReadAllowPaths     []string
@@ -300,6 +301,19 @@ func writeMachPermissionRules(profile *strings.Builder, operation string, patter
 	}
 	for _, pattern := range patterns {
 		profile.WriteString(buildMachPermissionRule(operation, pattern) + "\n")
+	}
+}
+
+// writeSystemInfoRules lets a command ask for kinds of system information
+// (system-info), which the profile refuses otherwise: "vfs.disk-space", or
+// all of them ("*").
+func writeSystemInfoRules(profile *strings.Builder, kinds []string) {
+	if slices.Contains(kinds, "*") {
+		profile.WriteString("(allow system-info)\n")
+		return
+	}
+	for _, kind := range kinds {
+		fmt.Fprintf(profile, "(allow system-info (info-type %s))\n", escapePath(kind))
 	}
 }
 
@@ -896,6 +910,11 @@ func GenerateSandboxProfile(params MacOSSandboxParams) string {
 		writeSysctlReadRules(&profile, params.SysctlRead)
 		profile.WriteString("\n")
 	}
+	if len(params.SystemInfo) > 0 {
+		profile.WriteString("; User-specified system information\n")
+		writeSystemInfoRules(&profile, params.SystemInfo)
+		profile.WriteString("\n")
+	}
 
 	if len(params.DeniedExecPaths) > 0 {
 		profile.WriteString("; Runtime executable deny (applies to child processes)\n")
@@ -1124,6 +1143,7 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 		MachLookup:              cfg.MacOS.Mach.Lookup,
 		MachRegister:            cfg.MacOS.Mach.Register,
 		SysctlRead:              cfg.MacOS.Sysctl.Read,
+		SystemInfo:              cfg.MacOS.SystemInfo,
 		DefaultDenyRead:         cfg.Filesystem.DefaultDenyRead,
 		StrictDenyRead:          cfg.Filesystem.StrictDenyRead,
 		ReadAllowPaths:          readExposed,

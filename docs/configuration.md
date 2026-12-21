@@ -231,6 +231,7 @@ other platforms.
 | `mach.lookup` | Additional Mach/XPC services to allow for `mach-lookup`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all lookups. |
 | `mach.register` | Additional Mach/XPC services to allow for `mach-register`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all registrations. |
 | `sysctl.read` | Additional system values (sysctl) a command may read. Supports exact names, trailing-wildcard prefixes like `hw.optional.*`, and `*` to allow reading all of them. |
+| `systemInfo` | Kinds of system information (Seatbelt `system-info`) a command may ask for, which the profile refuses otherwise: `vfs.disk-space` (the free space of a volume), `net.link.addr`. `*` allows them all. |
 
 Example:
 
@@ -276,6 +277,21 @@ the name to `sysctl.read`:
 
 `-m` does not show a refused read of a system value. To find the name, run
 the tool under `"read": ["*"]`, then narrow the list down.
+
+Some information comes from the kernel by kind (`system-info`), not through a
+file or a system value: the free space of a volume (`vfs.disk-space`), asked
+by `say` and the speech synthesizers among others. The profile refuses every
+kind; list the ones a tool needs:
+
+```json
+{
+  "macos": {
+    "systemInfo": ["vfs.disk-space"]
+  }
+}
+```
+
+macOS logs the refusal as `deny(1) system-info vfs.disk-space`.
 
 ## Filesystem Configuration
 

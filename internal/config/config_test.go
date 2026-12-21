@@ -482,6 +482,29 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "config with macos system information",
+			setup: func(dir string) string {
+				path := filepath.Join(dir, "macos_systeminfo.json")
+				_ = os.WriteFile(path, []byte(`{"macos":{"systemInfo":["vfs.disk-space"]}}`), 0o600)
+				return path
+			},
+			checkConfig: func(t *testing.T, cfg *Config) {
+				if got := cfg.MacOS.SystemInfo; len(got) != 1 || got[0] != "vfs.disk-space" {
+					t.Fatalf("unexpected macos.systemInfo: %v", got)
+				}
+			},
+		},
+		{
+			name: "macos system information that is no kind",
+			setup: func(dir string) string {
+				path := filepath.Join(dir, "macos_systeminfo_bad.json")
+				_ = os.WriteFile(path, []byte(`{"macos":{"systemInfo":["vfs.*"]}}`), 0o600)
+				return path
+			},
+			wantNil: true,
+			wantErr: true,
+		},
+		{
 			name: "macos sysctl entry with a wildcard inside",
 			setup: func(dir string) string {
 				path := filepath.Join(dir, "macos_sysctl_bad.json")
@@ -1225,6 +1248,14 @@ func TestMerge(t *testing.T) {
 		}
 		if len(result.MacOS.Mach.Register) != 1 || result.MacOS.Mach.Register[0] != "org.chromium.Chromium.MachPortRendezvousServer" {
 			t.Errorf("unexpected macos.mach.register entries: %v", result.MacOS.Mach.Register)
+		}
+	})
+
+	t.Run("merge macos system information", func(t *testing.T) {
+		base := &Config{MacOS: MacOSConfig{SystemInfo: []string{"vfs.disk-space"}}}
+		override := &Config{MacOS: MacOSConfig{SystemInfo: []string{"vfs.disk-space", "net.link.addr"}}}
+		if got := Merge(base, override).MacOS.SystemInfo; len(got) != 2 || got[0] != "vfs.disk-space" || got[1] != "net.link.addr" {
+			t.Errorf("unexpected macos.systemInfo entries: %v", got)
 		}
 	})
 

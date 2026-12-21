@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -95,6 +96,9 @@ type DevicesConfig struct {
 type MacOSConfig struct {
 	Mach   MachConfig   `json:"mach,omitempty" description:"Mach and XPC permissions for the macOS Seatbelt backend."`
 	Sysctl SysctlConfig `json:"sysctl,omitempty" description:"System values (sysctl) the macOS Seatbelt backend lets a command read."`
+	// SystemInfo lists the kinds of system information (system-info) a
+	// command may ask the kernel for, which the profile refuses otherwise.
+	SystemInfo []string `json:"systemInfo,omitempty" schema:"itemsPattern=^(\\*|[A-Za-z0-9_.-]+)$" description:"Kinds of system information (Seatbelt system-info) the macOS sandbox may ask for, such as \"vfs.disk-space\" (free space on a volume). \"*\" allows them all."`
 }
 
 // SysctlConfig defines additional system values (sysctl) a command may read
@@ -463,6 +467,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("invalid macos.sysctl.read entry %q: %w", name, err)
 		}
 	}
+	for _, name := range c.MacOS.SystemInfo {
+		if !systemInfoPattern.MatchString(name) {
+			return fmt.Errorf("invalid macos.systemInfo entry %q: want a kind of system information (\"vfs.disk-space\") or \"*\"", name)
+		}
+	}
 
 	// strictDenyRead implies defaultDenyRead
 	if c.Filesystem.StrictDenyRead {
@@ -619,6 +628,9 @@ func validateDomainPattern(pattern string) error {
 
 	return nil
 }
+
+// systemInfoPattern is a kind of system information, or "*" for all.
+var systemInfoPattern = regexp.MustCompile(`^(\*|[A-Za-z0-9_.-]+)$`)
 
 // validateMachServicePattern checks a name with an optional trailing '*':
 // a Mach service, and a sysctl name, which follow the same form.
@@ -848,6 +860,7 @@ func Merge(base, override *Config) *Config {
 			Sysctl: SysctlConfig{
 				Read: mergeStrings(base.MacOS.Sysctl.Read, override.MacOS.Sysctl.Read),
 			},
+			SystemInfo: mergeStrings(base.MacOS.SystemInfo, override.MacOS.SystemInfo),
 		},
 
 		Command: CommandConfig{
