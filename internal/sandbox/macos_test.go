@@ -1813,3 +1813,20 @@ func TestMacOS_DefaultDenyRead_ExtendedAttributes(t *testing.T) {
 		}
 	}
 }
+
+func TestMacOS_ProfileCarriesTheSessionSuffix(t *testing.T) {
+	own := GetSessionSuffix()
+	t.Cleanup(func() { sessionSuffix = own })
+
+	if err := SetSessionSuffix("_feedc0de1_SBX"); err != nil {
+		t.Fatal(err)
+	}
+	profile := GenerateSandboxProfile(MacOSSandboxParams{Command: "true", ReadDenyPaths: []string{"/tmp/closed"}})
+	tag := "CMD64_" + EncodeSandboxedCommand("true") + "_END_feedc0de1_SBX"
+	if !strings.Contains(profile, fmt.Sprintf("(deny default (with message %q))", tag)) {
+		t.Errorf("the default deny does not carry the suffix that was set:\n%s", profile[:200])
+	}
+	if messages, tagged := strings.Count(profile, "(with message "), strings.Count(profile, fmt.Sprintf("(with message %q)", tag)); messages < 2 || messages != tagged {
+		t.Errorf("%d of the %d messages of the profile carry the suffix that was set", tagged, messages)
+	}
+}

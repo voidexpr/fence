@@ -244,3 +244,27 @@ func TestCheckURL(t *testing.T) {
 		t.Fatal("expected empty policy to deny")
 	}
 }
+
+func TestSessionSuffix(t *testing.T) {
+	own := SessionSuffix()
+	if own == "" {
+		t.Fatal("expected a session suffix")
+	}
+	t.Cleanup(func() { _ = SetSessionSuffix(own) })
+
+	if err := SetSessionSuffix("_0123abcde_SBX"); err != nil {
+		t.Fatalf("expected another process's suffix to be accepted, got %v", err)
+	}
+	if got := SessionSuffix(); got != "_0123abcde_SBX" {
+		t.Fatalf("expected the suffix that was set, got %q", got)
+	}
+
+	for _, bad := range []string{"", `a"b`, "a b", "a)b", "a\nb"} {
+		if err := SetSessionSuffix(bad); err == nil {
+			t.Errorf("expected %q to be refused", bad)
+		}
+	}
+	if got := SessionSuffix(); got != "_0123abcde_SBX" {
+		t.Fatalf("expected a refused suffix to change nothing, got %q", got)
+	}
+}

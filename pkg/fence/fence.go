@@ -111,6 +111,22 @@ func NewManager(cfg *Config, debug, monitor bool) *Manager {
 	return sandbox.NewManager(cfg, debug, monitor)
 }
 
+// SessionSuffix returns the text that ends the log message of every
+// refusal of a sandbox this process starts on macOS. It is made once per
+// process: `eventMessage ENDSWITH "<suffix>"` selects these refusals in the
+// unified log (`log show`, `log stream`).
+func SessionSuffix() string {
+	return sandbox.GetSessionSuffix()
+}
+
+// SetSessionSuffix makes this process tag its refusals with the suffix of
+// another process (its SessionSuffix), so that one predicate selects the
+// refusals of both. Call it before a command is wrapped. Only letters,
+// digits and "_" are accepted.
+func SetSessionSuffix(suffix string) error {
+	return sandbox.SetSessionSuffix(suffix)
+}
+
 // DefaultConfig returns the default configuration with all network blocked.
 func DefaultConfig() *Config {
 	return config.Default()

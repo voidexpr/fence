@@ -160,6 +160,16 @@ Creates a new sandbox manager.
 | `debug` | Enable verbose logging (proxy activity, sandbox commands) |
 | `monitor` | Log only violations (blocked requests) |
 
+#### `SessionSuffix() string` / `SetSessionSuffix(suffix string) error`
+
+macOS. Every refusal of a sandbox ends its log message with a suffix made once per process, so the refusals of one process are selected in the unified log with:
+
+```bash
+log show --last 5m --style compact --predicate 'eventMessage ENDSWITH "<suffix>"'
+```
+
+`SessionSuffix` returns it. `SetSessionSuffix` makes this process use the suffix of another one, before a command is wrapped: an embedder that starts each sandbox from a child process gives them all the suffix of the parent. Only letters, digits and `_` are accepted. Refusals the system does not log (several XPC lookups) are not found this way.
+
 ### Manager Methods
 
 #### `Initialize() error`

@@ -190,3 +190,16 @@ func isNoisyViolation(details string) bool {
 func GetSessionSuffix() string {
 	return sessionSuffix
 }
+
+var sessionSuffixPattern = regexp.MustCompile(`^[0-9A-Za-z_]{1,64}$`)
+
+// SetSessionSuffix replaces the session suffix of this process: profiles
+// generated afterwards carry it. It is written into the profile and into
+// log predicates, so only letters, digits and "_" are accepted.
+func SetSessionSuffix(suffix string) error {
+	if !sessionSuffixPattern.MatchString(suffix) {
+		return fmt.Errorf("invalid session suffix %q: want 1 to 64 letters, digits or \"_\"", suffix)
+	}
+	sessionSuffix = suffix
+	return nil
+}
