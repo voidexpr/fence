@@ -232,6 +232,7 @@ other platforms.
 | `mach.register` | Additional Mach/XPC services to allow for `mach-register`. Supports exact service names, trailing-wildcard prefixes like `org.chromium.*`, and `*` to allow all registrations. |
 | `sysctl.read` | Additional system values (sysctl) a command may read. Supports exact names, trailing-wildcard prefixes like `hw.optional.*`, and `*` to allow reading all of them. |
 | `systemInfo` | Kinds of system information (Seatbelt `system-info`) a command may ask for, which the profile refuses otherwise: `vfs.disk-space` (the free space of a volume), `net.link.addr`. `*` allows them all. |
+| `reportAllowed` | Debugging. `true`: macOS logs each operation that a wildcard entry of `mach.lookup`, `mach.register`, `sysctl.read` or `systemInfo` allows. Default `false`. See below. |
 
 Example:
 
@@ -292,6 +293,39 @@ kind; list the ones a tool needs:
 ```
 
 macOS logs the refusal as `deny(1) system-info vfs.disk-space`.
+
+### Finding what a tool asks for: `reportAllowed`
+
+macOS does not log every refusal. A refused lookup of an XPC service, of
+`com.apple.cfprefsd.daemon` or of `com.apple.runningboard` often leaves no
+line, and the tool fails with nothing to read (`say` exits 0 and writes an
+empty file). The way around it is to allow everything of a kind and have the
+system log what is used:
+
+```json
+{
+  "macos": {
+    "reportAllowed": true,
+    "mach": { "lookup": ["*"] },
+    "sysctl": { "read": ["*"] },
+    "systemInfo": ["*"]
+  }
+}
+```
+
+With `reportAllowed`, each rule written for a wildcard entry (`*`, or a prefix
+like `com.apple.audio.*`) ends with Seatbelt's `(with report)`, and with the
+message every refusal of the profile carries. An entry for one name is not
+reported. Then read the log, in a terminal outside any sandbox:
+
+```bash
+log show --last 5m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS " allow "'
+```
+
+An allowed operation reads `say(123) allow mach-lookup com.apple.audio.AudioComponentRegistrar`,
+where a refusal reads `deny(1)`. List the names found, then turn the option
+off: it is for debugging, the wildcards open more than a tool needs, and the
+system log gets a line per operation.
 
 ## Filesystem Configuration
 

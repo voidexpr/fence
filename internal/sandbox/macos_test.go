@@ -155,6 +155,7 @@ func buildMacOSParamsForTest(cfg *config.Config) MacOSSandboxParams {
 		MachRegister:            cfg.MacOS.Mach.Register,
 		SysctlRead:              cfg.MacOS.Sysctl.Read,
 		SystemInfo:              cfg.MacOS.SystemInfo,
+		ReportAllowed:           cfg.MacOS.ReportAllowed,
 		DefaultDenyRead:         cfg.Filesystem.DefaultDenyRead,
 		StrictDenyRead:          cfg.Filesystem.StrictDenyRead,
 		ReadAllowPaths:          cfg.Filesystem.AllowRead,
@@ -276,6 +277,52 @@ func TestMacOS_SystemInfoRules(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// With ReportAllowed the wildcard rules of the macOS settings end with
+// (with report) and the profile's tag; a rule for one name does not, and
+// nothing is reported without the option.
+func TestMacOS_ReportAllowed(t *testing.T) {
+	params := MacOSSandboxParams{
+		Command:      "true",
+		MachLookup:   []string{"com.apple.audio.*", "com.apple.pasteboard.1"},
+		MachRegister: []string{"org.chromium.*"},
+		SysctlRead:   []string{"net.inet.*", "kern.hostid"},
+		SystemInfo:   []string{"vfs.disk-space"},
+	}
+	if profile := GenerateSandboxProfile(params); strings.Contains(profile, "with report") {
+		t.Errorf("a rule reports without the option:\n%s", profile)
+	}
+
+	tag := "CMD64_" + EncodeSandboxedCommand("true") + "_END" + sessionSuffix
+	report := fmt.Sprintf(` (with report) (with message %q))`, tag)
+	params.ReportAllowed = true
+	profile := GenerateSandboxProfile(params)
+	for _, want := range []string{
+		`(allow mach-lookup (global-name-regex #"^com\.apple\.audio\.")` + report,
+		`(allow mach-lookup (xpc-service-name-prefix "com.apple.audio.")` + report,
+		`(allow mach-register (global-name-regex #"^org\.chromium\.")` + report,
+		`(allow sysctl-read (sysctl-name-prefix "net.inet.")` + report,
+		`(allow mach-lookup (global-name "com.apple.pasteboard.1"))`,
+		`(allow mach-lookup (xpc-service-name "com.apple.pasteboard.1"))`,
+		`(allow sysctl-read (sysctl-name "kern.hostid"))`,
+		`(allow system-info (info-type "vfs.disk-space"))`,
+	} {
+		if !strings.Contains(profile, want+"\n") {
+			t.Errorf("profile should contain %q", want)
+		}
+	}
+	if got := strings.Count(profile, "with report"); got != 4 {
+		t.Errorf("%d rules report, want the 4 with a wildcard", got)
+	}
+
+	params.MachLookup, params.MachRegister, params.SysctlRead, params.SystemInfo = []string{"*"}, []string{"*"}, []string{"*"}, []string{"*"}
+	profile = GenerateSandboxProfile(params)
+	for _, operation := range []string{"mach-lookup", "mach-register", "sysctl-read", "system-info"} {
+		if want := "(allow " + operation + report + "\n"; !strings.Contains(profile, want) {
+			t.Errorf("profile should contain %q", want)
+		}
 	}
 }
 

@@ -173,6 +173,10 @@
           },
           "type": "object"
         },
+        "reportAllowed": {
+          "description": "Debugging: macOS logs each operation that a wildcard entry of mach.lookup, mach.register, sysctl.read or systemInfo allows (Seatbelt \"with report\"). With every entry set to \"*\", the log lists what a command asks for, including what the system does not log when refused. Makes the system log noisy.",
+          "type": "boolean"
+        },
         "sysctl": {
           "additionalProperties": false,
           "description": "System values (sysctl) the macOS Seatbelt backend lets a command read.",

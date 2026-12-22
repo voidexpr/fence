@@ -99,6 +99,9 @@ type MacOSConfig struct {
 	// SystemInfo lists the kinds of system information (system-info) a
 	// command may ask the kernel for, which the profile refuses otherwise.
 	SystemInfo []string `json:"systemInfo,omitempty" schema:"itemsPattern=^(\\*|[A-Za-z0-9_.-]+)$" description:"Kinds of system information (Seatbelt system-info) the macOS sandbox may ask for, such as \"vfs.disk-space\" (free space on a volume). \"*\" allows them all."`
+	// ReportAllowed is for debugging: the system logs what the wildcard
+	// entries of Mach, Sysctl and SystemInfo allow.
+	ReportAllowed bool `json:"reportAllowed,omitempty" description:"Debugging: macOS logs each operation that a wildcard entry of mach.lookup, mach.register, sysctl.read or systemInfo allows (Seatbelt \"with report\"). With every entry set to \"*\", the log lists what a command asks for, including what the system does not log when refused. Makes the system log noisy."`
 }
 
 // SysctlConfig defines additional system values (sysctl) a command may read
@@ -860,7 +863,8 @@ func Merge(base, override *Config) *Config {
 			Sysctl: SysctlConfig{
 				Read: mergeStrings(base.MacOS.Sysctl.Read, override.MacOS.Sysctl.Read),
 			},
-			SystemInfo: mergeStrings(base.MacOS.SystemInfo, override.MacOS.SystemInfo),
+			SystemInfo:    mergeStrings(base.MacOS.SystemInfo, override.MacOS.SystemInfo),
+			ReportAllowed: base.MacOS.ReportAllowed || override.MacOS.ReportAllowed,
 		},
 
 		Command: CommandConfig{

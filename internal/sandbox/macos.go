@@ -53,11 +53,14 @@ type MacOSSandboxParams struct {
 	MachRegister       []string
 	SysctlRead         []string
 	SystemInfo         []string
-	DefaultDenyRead    bool
-	StrictDenyRead     bool
-	ReadAllowPaths     []string
-	ReadDenyPaths      []string
-	WriteAllowPaths    []string
+	// ReportAllowed has the system log what the wildcard entries of
+	// MachLookup, MachRegister, SysctlRead and SystemInfo allow.
+	ReportAllowed   bool
+	DefaultDenyRead bool
+	StrictDenyRead  bool
+	ReadAllowPaths  []string
+	ReadDenyPaths   []string
+	WriteAllowPaths []string
 	// WriteCarveOutPaths are the allow entries that may reopen a denyWrite
 	// path. Fence's default write paths are deliberately not among them.
 	WriteCarveOutPaths []string
@@ -279,30 +282,44 @@ func writeMacOSProfile(dir, profile string) (string, error) {
 	return file.Name(), nil
 }
 
-func buildMachPermissionRule(operation, pattern string) string {
+// reportModifier is what a wildcard allow rule ends with when the system
+// is to log each operation it allows (macos.reportAllowed), "" otherwise.
+// The log line reads "allow OPERATION NAME" where a refusal reads
+// "deny(1) OPERATION NAME"; the message is the profile's tag, as on a
+// refusal.
+func reportModifier(report bool, logTag string) string {
+	if !report {
+		return ""
+	}
+	return fmt.Sprintf(" (with report) (with message %q)", logTag)
+}
+
+// buildMachPermissionRule allows a Mach service by name, by prefix
+// (trailing "*") or all of them ("*"). report ends the two wildcard forms.
+func buildMachPermissionRule(operation, pattern, report string) string {
 	if pattern == "*" {
-		return fmt.Sprintf("(allow %s)", operation)
+		return fmt.Sprintf("(allow %s%s)", operation, report)
 	}
 	if strings.HasSuffix(pattern, "*") {
 		regex := "^" + regexp.QuoteMeta(strings.TrimSuffix(pattern, "*"))
 		regex = strings.ReplaceAll(regex, `"`, `\"`)
-		return fmt.Sprintf(`(allow %s (global-name-regex #"%s"))`, operation, regex)
+		return fmt.Sprintf(`(allow %s (global-name-regex #"%s")%s)`, operation, regex, report)
 	}
 	return fmt.Sprintf("(allow %s (global-name %s))", operation, escapePath(pattern))
 }
 
-func writeMachPermissionRules(profile *strings.Builder, operation string, patterns []string) {
+func writeMachPermissionRules(profile *strings.Builder, operation string, patterns []string, report string) {
 	if len(patterns) == 0 {
 		return
 	}
 	if slices.Contains(patterns, "*") {
-		profile.WriteString(buildMachPermissionRule(operation, "*") + "\n")
+		profile.WriteString(buildMachPermissionRule(operation, "*", report) + "\n")
 		return
 	}
 	for _, pattern := range patterns {
-		profile.WriteString(buildMachPermissionRule(operation, pattern) + "\n")
+		profile.WriteString(buildMachPermissionRule(operation, pattern, report) + "\n")
 		if operation == "mach-lookup" {
-			profile.WriteString(buildXPCLookupRule(pattern) + "\n")
+			profile.WriteString(buildXPCLookupRule(pattern, report) + "\n")
 		}
 	}
 }
@@ -312,9 +329,9 @@ func writeMachPermissionRules(profile *strings.Builder, operation string, patter
 // its XPC service name, which a global-name rule does not match. The
 // system's log writes such a lookup as "NAME (xpc)", and a refused one is
 // often not logged at all: a lookup entry covers both.
-func buildXPCLookupRule(pattern string) string {
+func buildXPCLookupRule(pattern, report string) string {
 	if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
-		return fmt.Sprintf("(allow mach-lookup (xpc-service-name-prefix %s))", escapePath(prefix))
+		return fmt.Sprintf("(allow mach-lookup (xpc-service-name-prefix %s)%s)", escapePath(prefix), report)
 	}
 	return fmt.Sprintf("(allow mach-lookup (xpc-service-name %s))", escapePath(pattern))
 }
@@ -322,9 +339,9 @@ func buildXPCLookupRule(pattern string) string {
 // writeSystemInfoRules lets a command ask for kinds of system information
 // (system-info), which the profile refuses otherwise: "vfs.disk-space", or
 // all of them ("*").
-func writeSystemInfoRules(profile *strings.Builder, kinds []string) {
+func writeSystemInfoRules(profile *strings.Builder, kinds []string, report string) {
 	if slices.Contains(kinds, "*") {
-		profile.WriteString("(allow system-info)\n")
+		fmt.Fprintf(profile, "(allow system-info%s)\n", report)
 		return
 	}
 	for _, kind := range kinds {
@@ -334,14 +351,14 @@ func writeSystemInfoRules(profile *strings.Builder, kinds []string) {
 
 // writeSysctlReadRules lets a command read more system values than the
 // built-in list: exact names, prefixes ("hw.optional.*"), or all ("*").
-func writeSysctlReadRules(profile *strings.Builder, patterns []string) {
+func writeSysctlReadRules(profile *strings.Builder, patterns []string, report string) {
 	if slices.Contains(patterns, "*") {
-		profile.WriteString("(allow sysctl-read)\n")
+		fmt.Fprintf(profile, "(allow sysctl-read%s)\n", report)
 		return
 	}
 	for _, pattern := range patterns {
 		if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
-			fmt.Fprintf(profile, "(allow sysctl-read (sysctl-name-prefix %s))\n", escapePath(prefix))
+			fmt.Fprintf(profile, "(allow sysctl-read (sysctl-name-prefix %s)%s)\n", escapePath(prefix), report)
 			continue
 		}
 		fmt.Fprintf(profile, "(allow sysctl-read (sysctl-name %s))\n", escapePath(pattern))
@@ -910,24 +927,25 @@ func GenerateSandboxProfile(params MacOSSandboxParams) string {
 
 `)
 
+	report := reportModifier(params.ReportAllowed, logTag)
 	if len(params.MachLookup) > 0 {
 		profile.WriteString("; User-specified Mach lookup services\n")
-		writeMachPermissionRules(&profile, "mach-lookup", params.MachLookup)
+		writeMachPermissionRules(&profile, "mach-lookup", params.MachLookup, report)
 		profile.WriteString("\n")
 	}
 	if len(params.MachRegister) > 0 {
 		profile.WriteString("; User-specified Mach register services\n")
-		writeMachPermissionRules(&profile, "mach-register", params.MachRegister)
+		writeMachPermissionRules(&profile, "mach-register", params.MachRegister, report)
 		profile.WriteString("\n")
 	}
 	if len(params.SysctlRead) > 0 {
 		profile.WriteString("; User-specified readable sysctls\n")
-		writeSysctlReadRules(&profile, params.SysctlRead)
+		writeSysctlReadRules(&profile, params.SysctlRead, report)
 		profile.WriteString("\n")
 	}
 	if len(params.SystemInfo) > 0 {
 		profile.WriteString("; User-specified system information\n")
-		writeSystemInfoRules(&profile, params.SystemInfo)
+		writeSystemInfoRules(&profile, params.SystemInfo, report)
 		profile.WriteString("\n")
 	}
 
@@ -1159,6 +1177,7 @@ func WrapCommandMacOS(cfg *config.Config, command string, workingDir string, htt
 		MachRegister:            cfg.MacOS.Mach.Register,
 		SysctlRead:              cfg.MacOS.Sysctl.Read,
 		SystemInfo:              cfg.MacOS.SystemInfo,
+		ReportAllowed:           cfg.MacOS.ReportAllowed,
 		DefaultDenyRead:         cfg.Filesystem.DefaultDenyRead,
 		StrictDenyRead:          cfg.Filesystem.StrictDenyRead,
 		ReadAllowPaths:          readExposed,

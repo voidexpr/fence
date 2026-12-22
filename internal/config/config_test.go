@@ -495,6 +495,19 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "config with macos reportAllowed",
+			setup: func(dir string) string {
+				path := filepath.Join(dir, "macos_report.json")
+				_ = os.WriteFile(path, []byte(`{"macos":{"reportAllowed":true,"mach":{"lookup":["*"]}}}`), 0o600)
+				return path
+			},
+			checkConfig: func(t *testing.T, cfg *Config) {
+				if !cfg.MacOS.ReportAllowed {
+					t.Fatal("macos.reportAllowed was not read")
+				}
+			},
+		},
+		{
 			name: "macos system information that is no kind",
 			setup: func(dir string) string {
 				path := filepath.Join(dir, "macos_systeminfo_bad.json")
@@ -1256,6 +1269,16 @@ func TestMerge(t *testing.T) {
 		override := &Config{MacOS: MacOSConfig{SystemInfo: []string{"vfs.disk-space", "net.link.addr"}}}
 		if got := Merge(base, override).MacOS.SystemInfo; len(got) != 2 || got[0] != "vfs.disk-space" || got[1] != "net.link.addr" {
 			t.Errorf("unexpected macos.systemInfo entries: %v", got)
+		}
+	})
+
+	t.Run("merge macos reportAllowed", func(t *testing.T) {
+		on := &Config{MacOS: MacOSConfig{ReportAllowed: true}}
+		if !Merge(on, &Config{}).MacOS.ReportAllowed || !Merge(&Config{}, on).MacOS.ReportAllowed {
+			t.Error("macos.reportAllowed of either config should hold")
+		}
+		if Merge(&Config{}, &Config{}).MacOS.ReportAllowed {
+			t.Error("macos.reportAllowed should be off by default")
 		}
 	})
 

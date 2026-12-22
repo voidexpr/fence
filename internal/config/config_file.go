@@ -51,9 +51,10 @@ type cleanDevicesConfig struct {
 
 // cleanMacOSConfig is used for JSON output with omitempty to skip empty fields.
 type cleanMacOSConfig struct {
-	Mach       *cleanMachConfig   `json:"mach,omitempty"`
-	Sysctl     *cleanSysctlConfig `json:"sysctl,omitempty"`
-	SystemInfo []string           `json:"systemInfo,omitempty"`
+	Mach          *cleanMachConfig   `json:"mach,omitempty"`
+	Sysctl        *cleanSysctlConfig `json:"sysctl,omitempty"`
+	SystemInfo    []string           `json:"systemInfo,omitempty"`
+	ReportAllowed bool               `json:"reportAllowed,omitempty"`
 }
 
 // cleanSysctlConfig is used for JSON output with omitempty to skip empty fields.
@@ -174,6 +175,12 @@ func MarshalConfigJSON(cfg *Config) ([]byte, error) {
 			clean.MacOS = &cleanMacOSConfig{}
 		}
 		clean.MacOS.SystemInfo = cfg.MacOS.SystemInfo
+	}
+	if cfg.MacOS.ReportAllowed {
+		if clean.MacOS == nil {
+			clean.MacOS = &cleanMacOSConfig{}
+		}
+		clean.MacOS.ReportAllowed = true
 	}
 
 	// Command config - only include if non-empty
